@@ -192,6 +192,49 @@ pub fn memoryUnmap(memory: []u8) void {
     _ = syscall(25, @intFromPtr(memory.ptr), 0, 0);
 }
 
+pub fn eventCreate() ?u64 {
+    return result(syscall(26, 0, 0, 0));
+}
+
+/// Clears the bits in `clear`, then sets the ones in `set`.
+pub fn eventSignal(event: u64, clear: u32, set: u32) void {
+    _ = syscall(27, event, clear, set);
+}
+
+/// Waits until one of the bits in `mask` is set, returns all the bits.
+pub fn eventWait(event: u64, mask: u32) ?u32 {
+    return @truncate(result(syscall(28, event, mask, 0)) orelse return null);
+}
+
+/// Sleeps if `word` still is `value` (until futexWake on it).
+pub fn futexWait(word: *const u32, value: u32) void {
+    _ = syscall(29, @intFromPtr(word), value, 0);
+}
+
+pub fn futexWake(word: *const u32) void {
+    _ = syscall(30, @intFromPtr(word), 0, 0);
+}
+
+/// A mutex that can sit in shared memory and work between programs. Free
+/// to take and give back when nobody else wants it; only waiting goes to the
+/// kernel. 0 = free, 1 = taken, 2 = taken and someone is waiting.
+pub const Mutex = extern struct {
+    state: u32 = 0,
+
+    pub fn lock(m: *Mutex) void {
+        if (@cmpxchgStrong(u32, &m.state, 0, 1, .acquire, .monotonic) == null) return;
+        while (true) {
+            // say "someone's waiting", unless it got free in the meantime
+            if (@atomicRmw(u32, &m.state, .Xchg, 2, .acquire) == 0) return;
+            futexWait(&m.state, 2);
+        }
+    }
+
+    pub fn unlock(m: *Mutex) void {
+        if (@atomicRmw(u32, &m.state, .Xchg, 0, .release) == 2) futexWake(&m.state);
+    }
+};
+
 const failed = std.math.maxInt(u64);
 const peer_closed = failed - 1;
 

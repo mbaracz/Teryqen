@@ -14,6 +14,11 @@
 //  21 channel_send(h, *SendArgs)   22 channel_recv(h, *RecvArgs) -> bytes
 //  23 memory_create(size) -> h     24 memory_map(h, writable) -> address
 //  25 memory_unmap(address)
+//  26 event_create() -> h          27 event_signal(h, clear, set)
+//  28 event_wait(h, mask) -> bits
+//  29 futex_wait(address, value)   30 futex_wake(address)
+// futex_wait returns 0 when woken, `value_changed` (failed - 2) if the word
+// wasn't `value` anymore.
 // Paths can be relative to the current directory.
 // Handles are small numbers, every one has rights (read, write, duplicate,
 // transfer; process.Rights) that read/write/... check. Rights only shrink:
@@ -44,6 +49,8 @@ const timer = @import("timer.zig");
 const pipe_mod = @import("pipe.zig");
 const channel = @import("channel.zig");
 const memory = @import("memory.zig");
+const event = @import("event.zig");
+const futex = @import("futex.zig");
 const heap = @import("heap.zig");
 const paging = @import("paging.zig");
 
@@ -312,6 +319,33 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             return process.mapMemory(p, h.object.memory, writable) orelse failed;
         },
         25 => return if (process.unmapMemory(p, a)) 0 else failed,
+        26 => {
+            const e = event.create() orelse return failed;
+            return addHandle(p, .{ .object = .{ .event = e }, .rights = .all }) orelse {
+                e.close();
+                return failed;
+            };
+        },
+        27 => {
+            const h = getHandle(p, a, .{ .write = true }) orelse return failed;
+            if (h.object != .event) return failed;
+            h.object.event.signal(@truncate(b), @truncate(c));
+            return 0;
+        },
+        28 => {
+            const h = getHandle(p, a, .{ .read = true }) orelse return failed;
+            if (h.object != .event) return failed;
+            const e = h.object.event;
+            e.open(); // keep it alive while sleeping, even if the handle gets closed
+            defer e.close();
+            return e.wait(@truncate(b)) orelse failed;
+        },
+        29 => return switch (futex.wait(a, @truncate(b))) {
+            .woken => 0,
+            .value_changed => value_changed,
+            .bad_address => failed,
+        },
+        30 => return if (futex.wake(a)) 0 else failed,
         else => return failed,
     }
 }
@@ -319,6 +353,7 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
 const SendArgs = extern struct { bytes: u64, bytes_len: u64, handles: u64, handles_len: u64 };
 const RecvArgs = extern struct { bytes: u64, bytes_len: u64, handles: u64, handles_len: u64, got_handles: u64 };
 pub const peer_closed = failed - 1;
+pub const value_changed = failed - 2;
 
 fn channelSend(p: *process.Process, h: u64, args_ptr: u64) u64 {
     const ep = (getHandle(p, h, .{ .write = true }) orelse return failed).object;

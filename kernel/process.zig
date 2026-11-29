@@ -12,6 +12,7 @@ const fs = @import("fs.zig");
 const Pipe = @import("pipe.zig").Pipe;
 const channel = @import("channel.zig");
 const MemoryObject = @import("memory.zig").MemoryObject;
+const Event = @import("event.zig").Event;
 
 const log = std.log.scoped(.process);
 
@@ -50,6 +51,7 @@ pub const Object = union(enum) {
     pipe_write: *Pipe,
     channel: *channel.Endpoint,
     memory: *MemoryObject,
+    event: *Event,
 
     /// Another handle to the same thing (pipe and channel ends count users).
     pub fn dup(o: Object) Object {
@@ -58,6 +60,7 @@ pub const Object = union(enum) {
             .pipe_write => |p| p.open(true),
             .channel => |e| e.open(),
             .memory => |m| m.open(),
+            .event => |e| e.open(),
             else => {},
         }
         return o;
@@ -69,6 +72,7 @@ pub const Object = union(enum) {
             .pipe_write => |p| p.close(true),
             .channel => |e| e.close(),
             .memory => |m| m.close(),
+            .event => |e| e.close(),
             else => {},
         }
     }

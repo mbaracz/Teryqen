@@ -111,6 +111,21 @@ pub fn sleepTicks(ticks: u64) void {
     freeDead();
 }
 
+/// For the idle thread: wait for the next interrupt, but only if no other
+/// thread wants the CPU. `sti; hlt` together, so an interrupt that makes a
+/// thread ready can't slip in between the check and the hlt.
+pub fn idle() void {
+    _ = cpu.disableInterrupts();
+    if (ready.first == null) {
+        asm volatile (
+            \\sti
+            \\hlt
+            ::: .{ .memory = true });
+    } else {
+        asm volatile ("sti" ::: .{ .memory = true });
+    }
+}
+
 /// The boot thread is the idle thread, it must always be ready to run.
 pub fn canSleep() bool {
     return current != &boot_thread;

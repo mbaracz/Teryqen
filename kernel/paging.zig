@@ -225,6 +225,18 @@ pub fn userCanAccess(root: u64, addr: u64, len: u64, write: bool) bool {
     return true;
 }
 
+/// The physical address `virt` is mapped to in `root`, if it is.
+pub fn translate(root: u64, virt: u64) ?u64 {
+    var table = pmm.toVirt([512]u64, root);
+    var shift: u6 = 39;
+    while (true) : (shift -= 9) {
+        const entry = table[(virt >> shift) & 0x1ff];
+        if (entry & PRESENT == 0) return null;
+        if (shift == 12) return (entry & ADDRESS_MASK) | (virt & 0xfff);
+        table = pmm.toVirt([512]u64, entry & ADDRESS_MASK);
+    }
+}
+
 pub fn activate(root: u64) void {
     asm volatile ("movq %[root], %%cr3"
         :

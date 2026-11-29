@@ -106,12 +106,12 @@ export fn kmain() noreturn {
     }
     _ = process.spawn("bin/shell", null, null, null) orelse @panic("can't start the shell");
 
-    // the boot thread has nothing else to do: sleep until the next interrupt,
-    // show the uptime once a second
+    // the boot thread has nothing else to do: let the others run, sleep when
+    // nobody wants the CPU, show the uptime once a second
     var shown: u64 = 0;
     while (true) {
         thread.yield();
-        asm volatile ("hlt");
+        thread.idle();
         const seconds = timer.ticksSinceBoot() / timer.hz;
         if (seconds == shown) continue;
         shown = seconds;
