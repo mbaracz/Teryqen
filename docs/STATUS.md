@@ -62,8 +62,11 @@ Channels (kernel/channel.zig): pairs of endpoints, messages of up to 64 KiB
 with up to 16 handles that move from the sender to the receiver (transfer
 right needed, rights stay the same). At most 16 messages wait per endpoint.
 Receiving waits for a message, or says "peer closed" when the other end is
-gone. `ipcdemo` + `ipcworker` show it: the demo sends the worker a copy of
-its stdout handle, the worker prints through it and replies.
+gone. Messages use a small format (programs/msg.zig: header + fields, read
+strictly, tested with `zig build test`), and sys.call sends a request with
+a fresh reply channel and waits for the answer. `ipcdemo` + `ipcworker` show
+it: the demo calls the worker with a string and a copy of its stdout handle,
+the worker prints through it and replies.
 
 Shared memory (kernel/memory.zig): memory_create makes zeroed pages behind a
 handle; memory_map puts them into the program (writable only with the write
@@ -151,7 +154,9 @@ through the kernel.
 - [x] shared memory between programs
 - [x] events + futexes, a mutex between programs
 - [ ] timeouts for waiting (event_wait, futex_wait, channel recv)
-- [ ] a "call" helper: send + wait for the reply
+- [x] a "call" helper: send + wait for the reply
+- [x] a message format (programs/msg.zig) + first tests (`zig build test`)
+- [ ] service manager: start services, find them by name
 
 ## Notes / things to read up on
 

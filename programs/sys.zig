@@ -166,6 +166,23 @@ pub fn send(endpoint: u64, bytes: []const u8, handles: []const u64) ChannelError
 
 pub const Received = struct { bytes: []u8, handles: []u64 };
 
+/// Asks something over a channel and waits for the answer: makes a new
+/// channel for the reply, sends the request with the reply end as its last
+/// handle, waits on the other end.
+pub fn call(endpoint: u64, request: []const u8, handles: []const u64, reply: []u8, reply_handles: []u64) ChannelError!Received {
+    const back = channel() orelse return error.Failed;
+    defer close(back.a);
+    var all: [16]u64 = undefined;
+    if (handles.len >= all.len) return error.Failed;
+    @memcpy(all[0..handles.len], handles);
+    all[handles.len] = back.b;
+    send(endpoint, request, all[0 .. handles.len + 1]) catch |err| {
+        close(back.b);
+        return err;
+    };
+    return recv(back.a, reply, reply_handles);
+}
+
 /// Waits for a message. PeerClosed once the other end is gone and nothing
 /// is left.
 pub fn recv(endpoint: u64, bytes: []u8, handles: []u64) ChannelError!Received {
