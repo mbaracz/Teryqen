@@ -50,20 +50,28 @@ pub fn spawn(cmdline: []const u8) ?u64 {
     return spawnWith(cmdline, null, null);
 }
 
-/// Same, but with other handles as its stdin/stdout (null = mine), and
-/// optionally one more handle that becomes its handle 2.
+/// Same, but with other handles as its stdin/stdout (null = mine).
 pub fn spawnWith(cmdline: []const u8, stdin_h: ?u64, stdout_h: ?u64) ?u64 {
-    return spawnFull(cmdline, stdin_h, stdout_h, null);
+    return spawnFull(cmdline, .{ .stdin = stdin_h, .stdout = stdout_h });
 }
 
-pub fn spawnFull(cmdline: []const u8, stdin_h: ?u64, stdout_h: ?u64, extra_h: ?u64) ?u64 {
-    const in: u64 = if (stdin_h) |h| h + 1 else 0;
-    const out: u64 = if (stdout_h) |h| h + 1 else 0;
-    const extra: u64 = if (extra_h) |h| h + 1 else 0;
-    return result(syscall(4, @intFromPtr(cmdline.ptr), cmdline.len, in | (out << 16) | (extra << 32)));
+pub const SpawnOptions = struct {
+    stdin: ?u64 = null, // null = mine
+    stdout: ?u64 = null,
+    extra: ?u64 = null, // becomes its handle 2
+    interruptible: bool = false, // Ctrl+C may stop it
+};
+
+pub fn spawnFull(cmdline: []const u8, o: SpawnOptions) ?u64 {
+    const in: u64 = if (o.stdin) |h| h + 1 else 0;
+    const out: u64 = if (o.stdout) |h| h + 1 else 0;
+    const extra: u64 = if (o.extra) |h| h + 1 else 0;
+    const flags = in | (out << 16) | (extra << 32) | (@as(u64, @intFromBool(o.interruptible)) << 48);
+    return result(syscall(4, @intFromPtr(cmdline.ptr), cmdline.len, flags));
 }
 
-/// What a program started with spawnFull gets as its extra handle.
+/// What a program started with spawnFull gets as its extra handle. For the
+/// shell and what it starts, that's the way to svcmgr (services.zig).
 pub const extra_handle = 2;
 
 pub const Pipe = struct { read: u64, write: u64 };

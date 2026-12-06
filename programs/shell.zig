@@ -95,7 +95,8 @@ fn startProgram(stage: []const u8, stdin: ?u64, stdout: ?u64) ?u64 {
         first = false;
     }
     if (first) return null; // nothing to run
-    return sys.spawnWith(w.buffered(), in, out) orelse {
+    // handle 2: the way to svcmgr, every program gets it; Ctrl+C may stop it
+    return sys.spawnFull(w.buffered(), .{ .stdin = in, .stdout = out, .extra = sys.extra_handle, .interruptible = true }) orelse {
         sys.printf("{s}: not found\n", .{w.buffered()[5..]});
         return null;
     };

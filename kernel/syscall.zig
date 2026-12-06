@@ -27,7 +27,8 @@
 // program was started with a pipe there). open() with flags 1 creates the
 // file (or empties it) for writing. pipe() returns read h | write h << 32,
 // spawn's `hs` is (stdin h + 1) | (stdout h + 1) << 16 | (extra h + 1) << 32,
-// 0 = keep mine / none; extra becomes the new program's handle 2. Giving a
+// 0 = keep mine / none; extra becomes the new program's handle 2. Bit 48:
+// Ctrl+C may stop it (and whatever it starts). Giving a
 // handle to a program needs the transfer right.
 // Channels (kernel/channel.zig): send and recv need more than 3 arguments,
 // so they get a pointer to a struct (SendArgs/RecvArgs below). recv returns
@@ -186,7 +187,8 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             const stdout: ?process.Handle = if (out_fd == 0) null else (getHandle(p, out_fd - 1, .{ .transfer = true }) orelse return failed).*;
             const extra_h = (c >> 32) & 0xffff;
             const extra: ?process.Handle = if (extra_h == 0) null else (getHandle(p, extra_h - 1, .{ .transfer = true }) orelse return failed).*;
-            return process.spawn(cmdline, stdin, stdout, extra) orelse failed;
+            const interruptible = (c >> 48) & 1 != 0;
+            return process.spawn(cmdline, stdin, stdout, extra, interruptible) orelse failed;
         },
         5 => return process.wait(a),
         6 => {

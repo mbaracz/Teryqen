@@ -151,7 +151,9 @@ pub const Process = struct {
     next_map: u64 = map_area_start,
     thread: ?*thread.Thread = null, // set once it runs
     killed: bool = false, // Ctrl+C came before it even started
-    ignores_ctrl_c: bool = false, // the shell, started by the kernel
+    // Ctrl+C stops it. The shell says so for what it starts, and children
+    // of such a program are too; services and the shell itself aren't.
+    interruptible: bool = false,
 
     pub fn args(p: *const Process) []const u8 {
         return p.cmdline[0..p.cmdline_len];
@@ -209,7 +211,7 @@ pub fn isOpen(node: *fs.Node) bool {
 /// The new program starts in the caller's current directory (or / if the
 /// kernel starts it), with the caller's stdin/stdout unless `stdin`/`stdout`
 /// say otherwise. `extra` becomes its handle 2 (a channel to talk to it).
-pub fn spawn(cmdline: []const u8, stdin: ?Handle, stdout: ?Handle, extra: ?Handle) ?u64 {
+pub fn spawn(cmdline: []const u8, stdin: ?Handle, stdout: ?Handle, extra: ?Handle, interruptible: bool) ?u64 {
     if (cmdline.len > 128) return null;
     var words = std.mem.tokenizeScalar(u8, cmdline, ' ');
     const path = words.next() orelse return null;
@@ -228,7 +230,8 @@ pub fn spawn(cmdline: []const u8, stdin: ?Handle, stdout: ?Handle, extra: ?Handl
         if (parent) |pp| {
             p.cwd = pp.cwd;
             p.cwd_len = pp.cwd_len;
-        } else p.ignores_ctrl_c = true;
+        }
+        p.interruptible = interruptible or (parent != null and parent.?.interruptible);
         const in = stdin orelse if (parent) |pp| pp.handles[0] orelse keyboard_handle else keyboard_handle;
         const out = stdout orelse if (parent) |pp| pp.handles[1] orelse console_handle else console_handle;
         p.handles[0] = in.dup();
@@ -257,12 +260,12 @@ pub fn wait(pid: u64) u64 {
     return p.exit_code;
 }
 
-/// Ctrl+C: stops every program except the ones that ignore it (the shell).
+/// Ctrl+C: stops every interruptible program (what the shell started).
 /// Called from the keyboard interrupt. Returns how many it stopped.
 pub fn interruptAll() usize {
     var count: usize = 0;
     for (&processes) |*p| {
-        if (!p.used or p.done or p.ignores_ctrl_c) continue;
+        if (!p.used or p.done or !p.interruptible) continue;
         p.killed = true;
         if (p.thread) |t| thread.kill(t);
         count += 1;

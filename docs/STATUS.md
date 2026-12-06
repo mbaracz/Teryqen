@@ -38,6 +38,14 @@ and routes it to vector 33 (kernel/ioapic.zig); without an I/O APIC a thread
 polls the keyboard instead. The text console on the screen
 (kernel/console.zig) scrolls. Typed keys go to whoever calls read().
 
+Services: the kernel starts svcmgr (programs/svcmgr.zig), which starts the
+services in its table and then the shell. A service gets one handle, the
+read end of its request channel. Programs started from the shell get a
+channel to svcmgr as handle 2 and find services by name (services.lookup),
+getting a handle that can only send requests. hellod is the first service,
+`hello [name]` asks it for a greeting. Ctrl+C only stops what the shell
+started (and their children), never services.
+
 There's a shell (programs/shell.zig)! It runs /bin/<name> with the rest of
 the line as arguments and waits for it to finish; `help`, `echo` (also
 `echo text > file`), `cd`, `pwd` and `sync` are built in, and pipes work:
@@ -156,7 +164,10 @@ through the kernel.
 - [ ] timeouts for waiting (event_wait, futex_wait, channel recv)
 - [x] a "call" helper: send + wait for the reply
 - [x] a message format (programs/msg.zig) + first tests (`zig build test`)
-- [ ] service manager: start services, find them by name
+- [x] service manager: start services, find them by name
+- [ ] services should run with less: their own user id, only the syscalls
+  they need
+- [ ] restart a service (or the shell) when it dies
 
 ## Notes / things to read up on
 

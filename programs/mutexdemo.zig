@@ -28,7 +28,7 @@ fn main() void {
     shared.* = .{};
     const done = sys.eventCreate() orelse return fail("can't make an event");
     const ch = sys.channel() orelse return fail("can't make a channel");
-    _ = sys.spawnFull("/bin/mutexdemo child", null, null, ch.b) orelse return fail("can't start the child");
+    _ = sys.spawnFull("/bin/mutexdemo child", .{ .extra = ch.b }) orelse return fail("can't start the child");
     sys.close(ch.b);
     // the child gets its own handles to the memory and the event
     const mem2 = sys.duplicate(mem, .{ .read = true, .write = true, .transfer = true }).?;

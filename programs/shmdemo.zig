@@ -18,7 +18,7 @@ fn main() void {
     @memcpy(page[0..hello.len], hello);
 
     const ch = sys.channel() orelse return fail("can't make a channel");
-    const pid = sys.spawnFull("/bin/shmworker", null, null, ch.b) orelse return fail("can't start shmworker");
+    const pid = sys.spawnFull("/bin/shmworker", .{ .extra = ch.b }) orelse return fail("can't start shmworker");
     sys.close(ch.b);
     sys.send(ch.a, "", &.{mem}) catch return fail("send failed"); // the handle goes to the worker
 

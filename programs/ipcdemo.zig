@@ -18,7 +18,7 @@ const kind_reply = 2;
 
 fn main() void {
     const ch = sys.channel() orelse return fail("can't make a channel");
-    const pid = sys.spawnFull("/bin/ipcworker", null, null, ch.b) orelse return fail("can't start ipcworker");
+    const pid = sys.spawnFull("/bin/ipcworker", .{ .extra = ch.b }) orelse return fail("can't start ipcworker");
     sys.close(ch.b); // the worker has its own copy, I keep my end only
 
     const out = sys.duplicate(sys.stdout, .{ .write = true, .transfer = true }) orelse return fail("can't copy stdout");

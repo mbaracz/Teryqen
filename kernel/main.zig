@@ -104,7 +104,8 @@ export fn kmain() noreturn {
     } else {
         _ = thread.spawn(keyboard.poll, 0) catch @panic("can't start the keyboard thread");
     }
-    _ = process.spawn("bin/shell", null, null, null) orelse @panic("can't start the shell");
+    // svcmgr starts the services and the shell
+    _ = process.spawn("bin/svcmgr", null, null, null, false) orelse @panic("can't start svcmgr");
 
     // the boot thread has nothing else to do: let the others run, sleep when
     // nobody wants the CPU, show the uptime once a second
