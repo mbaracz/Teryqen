@@ -4,7 +4,8 @@
 //
 // A service only gets one handle: the read end of its own request channel
 // (as handle 2). svcmgr keeps the write end and hands out copies that can
-// only send.
+// only send. svcmgr runs as uid 0, the only one that can give programs
+// another uid.
 
 const std = @import("std");
 const sys = @import("sys.zig");
@@ -17,18 +18,28 @@ comptime {
 
 pub const panic = std.debug.FullPanic(sys.panic);
 
-const Service = struct { name: []const u8, path: []const u8, send_end: u64 = 0 };
+// Every service runs as its own uid and may only use the syscalls it needs.
+// A service that calls anything else gets stopped by the kernel.
+const Service = struct {
+    name: []const u8,
+    path: []const u8,
+    uid: u32,
+    filter: u64,
+    send_end: u64 = 0,
+};
 
 var table = [_]Service{
-    .{ .name = "hello", .path = "/bin/hellod" },
+    .{ .name = "hello", .path = "/bin/hellod", .uid = 100, .filter = sys.filterOf(&.{ .channel_recv, .channel_send, .close }) },
 };
+
+const shell_uid = 1000;
 
 fn main() void {
     for (&table) |*service| {
         const ch = sys.channel() orelse continue;
         // the service may only read from its end
         sys.reduce(ch.b, .{ .read = true, .transfer = true });
-        if (sys.spawnFull(service.path, .{ .extra = ch.b }) == null) {
+        if (sys.spawnFull(service.path, .{ .extra = ch.b, .uid = service.uid, .filter = service.filter }) == null) {
             sys.printf("svcmgr: can't start {s}\n", .{service.path});
             sys.close(ch.a);
             sys.close(ch.b);
@@ -41,7 +52,7 @@ fn main() void {
     // my own request channel: I read from one end, the shell gets the other
     const mine = sys.channel() orelse return sys.print("svcmgr: can't make a channel\n");
     sys.reduce(mine.b, .{ .write = true, .duplicate = true, .transfer = true });
-    if (sys.spawnFull("/bin/shell", .{ .extra = mine.b }) == null) return sys.print("svcmgr: can't start the shell\n");
+    if (sys.spawnFull("/bin/shell", .{ .extra = mine.b, .uid = shell_uid }) == null) return sys.print("svcmgr: can't start the shell\n");
     sys.close(mine.b);
 
     var buf: [256]u8 = undefined;

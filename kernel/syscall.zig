@@ -4,7 +4,7 @@
 //   rax = number, rdi/rsi/rdx = arguments, result comes back in rax
 //   (all ones = error).
 //   0 exit(code)            1 write(h, ptr, len)    2 yield()
-//   3 read(h, ptr, len)     4 spawn(ptr, len, hs)   5 wait(pid)
+//   3 read(h, ptr, len)     4 spawn(*SpawnArgs)     5 wait(pid)
 //   6 open(ptr, len, flags) 7 close(h)              8 readdir(h, ptr, len)
 //   9 args(ptr, len)        10 mkdir(ptr, len)      11 remove(ptr, len)
 //  12 chdir(ptr, len)      13 getcwd(ptr, len)     14 sync()
@@ -17,6 +17,7 @@
 //  26 event_create() -> h          27 event_signal(h, clear, set)
 //  28 event_wait(h, mask) -> bits
 //  29 futex_wait(address, value)   30 futex_wake(address)
+//  31 process_list(ptr, len) -> bytes: "pid uid name" lines
 // futex_wait returns 0 when woken, `value_changed` (failed - 2) if the word
 // wasn't `value` anymore.
 // Paths can be relative to the current directory.
@@ -26,9 +27,11 @@
 // Handle 0 is stdin, 1 stdout (the keyboard and the console, unless the
 // program was started with a pipe there). open() with flags 1 creates the
 // file (or empties it) for writing. pipe() returns read h | write h << 32,
-// spawn's `hs` is (stdin h + 1) | (stdout h + 1) << 16 | (extra h + 1) << 32,
-// 0 = keep mine / none; extra becomes the new program's handle 2. Bit 48:
-// Ctrl+C may stop it (and whatever it starts). Giving a
+// spawn takes a SpawnArgs (below): command line, handles for the new
+// program's stdin/stdout/handle 2, whether Ctrl+C may stop it, its uid and
+// syscall filter. Only uid 0 may give a program another uid, and the filter
+// is ANDed with the caller's: it only ever shrinks. A syscall that isn't in
+// a program's filter stops the program (exit code 159). Giving a
 // handle to a program needs the transfer right.
 // Channels (kernel/channel.zig): send and recv need more than 3 arguments,
 // so they get a pointer to a struct (SendArgs/RecvArgs below). recv returns
@@ -123,6 +126,13 @@ export fn syscallEntry() callconv(.naked) void {
 const failed = process.failed;
 
 export fn handleSyscall(number: u64, a: u64, b: u64, c: u64) callconv(.c) u64 {
+    // not on the program's list: that's a bug or an attack, stop it (exit is
+    // always allowed, so it can end on its own)
+    const p = process.current();
+    if (number != 0 and (number >= 64 or p.filter & (@as(u64, 1) << @intCast(number)) == 0)) {
+        log.err("thread {d}: syscall {d} isn't allowed for this program, stopping it", .{ thread.currentId(), number });
+        process.exit(159);
+    }
     const result = doSyscall(number, a, b, c);
     // Ctrl+C while in here: stop before going back to the program
     if (thread.wasKilled()) process.exit(130);
@@ -180,15 +190,17 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             }
         },
         4 => {
-            const cmdline = userSlice(a, b, false) orelse return failed;
-            const in_fd = c & 0xffff;
-            const out_fd = (c >> 16) & 0xffff;
-            const stdin: ?process.Handle = if (in_fd == 0) null else (getHandle(p, in_fd - 1, .{ .transfer = true }) orelse return failed).*;
-            const stdout: ?process.Handle = if (out_fd == 0) null else (getHandle(p, out_fd - 1, .{ .transfer = true }) orelse return failed).*;
-            const extra_h = (c >> 32) & 0xffff;
-            const extra: ?process.Handle = if (extra_h == 0) null else (getHandle(p, extra_h - 1, .{ .transfer = true }) orelse return failed).*;
-            const interruptible = (c >> 48) & 1 != 0;
-            return process.spawn(cmdline, stdin, stdout, extra, interruptible) orelse failed;
+            const raw = userSlice(a, @sizeOf(SpawnArgs), false) orelse return failed;
+            const args = std.mem.bytesToValue(SpawnArgs, raw[0..@sizeOf(SpawnArgs)]);
+            const cmdline = userSlice(args.cmdline, args.cmdline_len, false) orelse return failed;
+            return process.spawn(cmdline, .{
+                .stdin = optionalHandle(p, args.stdin) orelse return failed,
+                .stdout = optionalHandle(p, args.stdout) orelse return failed,
+                .extra = optionalHandle(p, args.extra) orelse return failed,
+                .interruptible = args.flags & 1 != 0,
+                .uid = if (args.uid == no_uid) null else @intCast(args.uid),
+                .filter = args.filter,
+            }) orelse failed;
         },
         5 => return process.wait(a),
         6 => {
@@ -348,8 +360,34 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             .bad_address => failed,
         },
         30 => return if (futex.wake(a)) 0 else failed,
+        31 => {
+            const out = userSlice(a, b, true) orelse return failed;
+            var w: std.Io.Writer = .fixed(out);
+            process.list(&w);
+            return w.end;
+        },
         else => return failed,
     }
+}
+
+const SpawnArgs = extern struct {
+    cmdline: u64,
+    cmdline_len: u64,
+    stdin: u64, // handle + 1, 0 = mine
+    stdout: u64,
+    extra: u64,
+    flags: u64, // bit 0: Ctrl+C may stop it
+    uid: u64, // no_uid = mine
+    filter: u64, // syscalls it may use (bit n = syscall n)
+};
+const no_uid = std.math.maxInt(u64);
+
+/// For spawn: 0 = none, else handle + 1 (needs the transfer right).
+/// Outer null = bad handle, inner null = none given.
+fn optionalHandle(p: *process.Process, plus_one: u64) ??process.Handle {
+    if (plus_one == 0) return @as(?process.Handle, null);
+    const h = getHandle(p, plus_one - 1, .{ .transfer = true }) orelse return null;
+    return h.*;
 }
 
 const SendArgs = extern struct { bytes: u64, bytes_len: u64, handles: u64, handles_len: u64 };

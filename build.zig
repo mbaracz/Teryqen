@@ -55,7 +55,7 @@ pub fn build(b: *std.Build) void {
 
     // User programs. Same CPU features as the kernel: it doesn't save
     // SSE registers on a thread switch either.
-    const programs = [_][]const u8{ "svcmgr", "hellod", "shell", "hello", "ls", "cat", "wc", "mkdir", "rm", "sleep", "uptime", "ipcdemo", "ipcworker", "shmdemo", "shmworker", "mutexdemo" };
+    const programs = [_][]const u8{ "svcmgr", "hellod", "shell", "hello", "ps", "ls", "cat", "wc", "mkdir", "rm", "sleep", "uptime", "ipcdemo", "ipcworker", "shmdemo", "shmworker", "mutexdemo" };
 
     // The initramfs: programs + a few files, packed into a cpio archive by a
     // little tool that runs on the build machine.

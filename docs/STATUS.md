@@ -46,6 +46,13 @@ getting a handle that can only send requests. hellod is the first service,
 `hello [name]` asks it for a greeting. Ctrl+C only stops what the shell
 started (and their children), never services.
 
+Every program has a uid, fixed when it starts (0 = svcmgr, hellod 100, the
+shell and its programs 1000; only uid 0 can hand out another one), and a
+syscall filter: a bit per syscall it may use. Children get at most their
+parent's filter; calling something outside it stops the program (exit code
+159). hellod may only use channel_recv, channel_send and close. `ps` lists
+programs with their uid.
+
 There's a shell (programs/shell.zig)! It runs /bin/<name> with the rest of
 the line as arguments and waits for it to finish; `help`, `echo` (also
 `echo text > file`), `cd`, `pwd` and `sync` are built in, and pipes work:
@@ -60,7 +67,8 @@ Syscalls: exit, write, yield, read, spawn, wait, open, close, readdir, args,
 mkdir, remove, chdir, getcwd, sync, sleep, uptime, pipe, handle_duplicate,
 handle_reduce, channel_create, channel_send, channel_recv, memory_create,
 memory_map, memory_unmap, event_create, event_signal, event_wait,
-futex_wait, futex_wake. What a program has open are handles (like Fuchsia's): each
+futex_wait, futex_wake, process_list. spawn takes a struct (handles,
+Ctrl+C, uid, filter). What a program has open are handles (like Fuchsia's): each
 has rights (read, write, duplicate, transfer) that the syscalls check, and
 rights can only be taken away, never added. Handle 0/1 (stdin and stdout)
 come from whoever started the program: keyboard and console, or a pipe;
@@ -165,7 +173,7 @@ through the kernel.
 - [x] a "call" helper: send + wait for the reply
 - [x] a message format (programs/msg.zig) + first tests (`zig build test`)
 - [x] service manager: start services, find them by name
-- [ ] services should run with less: their own user id, only the syscalls
+- [x] services should run with less: their own user id, only the syscalls
   they need
 - [ ] restart a service (or the shell) when it dies
 

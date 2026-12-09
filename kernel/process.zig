@@ -94,6 +94,18 @@ pub const Handle = struct {
     }
 };
 
+pub const all_syscalls: u64 = std.math.maxInt(u64);
+
+/// What spawn is asked to do, besides running `cmdline`.
+pub const SpawnOptions = struct {
+    stdin: ?Handle = null, // null = the caller's
+    stdout: ?Handle = null,
+    extra: ?Handle = null, // becomes handle 2
+    interruptible: bool = false,
+    uid: ?u32 = null, // null = the caller's; only uid 0 may pick another
+    filter: u64 = all_syscalls, // ANDed with the caller's
+};
+
 pub const Mapping = struct { address: u64, object: *MemoryObject };
 
 /// Where memory_map puts things, far from the program and its stack.
@@ -154,6 +166,12 @@ pub const Process = struct {
     // Ctrl+C stops it. The shell says so for what it starts, and children
     // of such a program are too; services and the shell itself aren't.
     interruptible: bool = false,
+    // who it runs as: 0 = the system (svcmgr), services get their own, the
+    // shell and its programs 1000. Fixed when it starts.
+    uid: u32 = 0,
+    // which syscalls it may use, bit n = syscall n. Only ever gets smaller:
+    // a program can't give its children more than it has.
+    filter: u64 = all_syscalls,
 
     pub fn args(p: *const Process) []const u8 {
         return p.cmdline[0..p.cmdline_len];
@@ -211,11 +229,15 @@ pub fn isOpen(node: *fs.Node) bool {
 /// The new program starts in the caller's current directory (or / if the
 /// kernel starts it), with the caller's stdin/stdout unless `stdin`/`stdout`
 /// say otherwise. `extra` becomes its handle 2 (a channel to talk to it).
-pub fn spawn(cmdline: []const u8, stdin: ?Handle, stdout: ?Handle, extra: ?Handle, interruptible: bool) ?u64 {
+pub fn spawn(cmdline: []const u8, o: SpawnOptions) ?u64 {
     if (cmdline.len > 128) return null;
     var words = std.mem.tokenizeScalar(u8, cmdline, ' ');
     const path = words.next() orelse return null;
     const parent: ?*Process = if (thread.process() != 0) current() else null;
+    const parent_uid: u32 = if (parent) |pp| pp.uid else 0;
+    if (o.uid) |uid| {
+        if (uid != parent_uid and parent_uid != 0) return null; // only the system picks uids
+    }
     var buf: [256]u8 = undefined;
     const full = if (parent) |pp| pp.resolve(path, &buf) orelse return null else path;
     const file = fs.lookup(full) catch return null;
@@ -231,12 +253,14 @@ pub fn spawn(cmdline: []const u8, stdin: ?Handle, stdout: ?Handle, extra: ?Handl
             p.cwd = pp.cwd;
             p.cwd_len = pp.cwd_len;
         }
-        p.interruptible = interruptible or (parent != null and parent.?.interruptible);
-        const in = stdin orelse if (parent) |pp| pp.handles[0] orelse keyboard_handle else keyboard_handle;
-        const out = stdout orelse if (parent) |pp| pp.handles[1] orelse console_handle else console_handle;
+        p.interruptible = o.interruptible or (parent != null and parent.?.interruptible);
+        const in = o.stdin orelse if (parent) |pp| pp.handles[0] orelse keyboard_handle else keyboard_handle;
+        const out = o.stdout orelse if (parent) |pp| pp.handles[1] orelse console_handle else console_handle;
         p.handles[0] = in.dup();
         p.handles[1] = out.dup();
-        if (extra) |e| p.handles[2] = e.dup();
+        if (o.extra) |e| p.handles[2] = e.dup();
+        p.uid = o.uid orelse parent_uid;
+        p.filter = o.filter & (if (parent) |pp| pp.filter else all_syscalls);
         p.exe = file;
         _ = thread.spawn(run, @intFromPtr(p)) catch {
             for (p.handles) |h| if (h) |hh| hh.close();
@@ -258,6 +282,15 @@ pub fn wait(pid: u64) u64 {
     }
     p.used = false;
     return p.exit_code;
+}
+
+/// One line per running program: "pid uid name", for ps.
+pub fn list(w: *std.Io.Writer) void {
+    for (&processes, 0..) |*p, pid| {
+        if (!p.used or p.done) continue;
+        var words = std.mem.tokenizeScalar(u8, p.args(), ' ');
+        w.print("{d} {d} {s}\n", .{ pid, p.uid, words.next() orelse "?" }) catch return;
+    }
 }
 
 /// Ctrl+C: stops every interruptible program (what the shell started).

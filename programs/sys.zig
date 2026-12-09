@@ -60,14 +60,78 @@ pub const SpawnOptions = struct {
     stdout: ?u64 = null,
     extra: ?u64 = null, // becomes its handle 2
     interruptible: bool = false, // Ctrl+C may stop it
+    uid: ?u32 = null, // null = mine; only uid 0 can pick another one
+    filter: u64 = all_syscalls, // what it may call, on top of my own limits
 };
 
 pub fn spawnFull(cmdline: []const u8, o: SpawnOptions) ?u64 {
-    const in: u64 = if (o.stdin) |h| h + 1 else 0;
-    const out: u64 = if (o.stdout) |h| h + 1 else 0;
-    const extra: u64 = if (o.extra) |h| h + 1 else 0;
-    const flags = in | (out << 16) | (extra << 32) | (@as(u64, @intFromBool(o.interruptible)) << 48);
-    return result(syscall(4, @intFromPtr(cmdline.ptr), cmdline.len, flags));
+    const plus1 = struct {
+        fn f(h: ?u64) u64 {
+            return if (h) |x| x + 1 else 0;
+        }
+    }.f;
+    const spawn_args = [8]u64{
+        @intFromPtr(cmdline.ptr),
+        cmdline.len,
+        plus1(o.stdin),
+        plus1(o.stdout),
+        plus1(o.extra), // handle 2 for the new program
+        @intFromBool(o.interruptible),
+        if (o.uid) |u| u else std.math.maxInt(u64), // max = same as mine
+        o.filter,
+    };
+    return result(syscall(4, @intFromPtr(&spawn_args), 0, 0));
+}
+
+/// Syscall numbers, for building filters.
+pub const Syscall = enum(u6) {
+    exit = 0,
+    write = 1,
+    yield = 2,
+    read = 3,
+    spawn = 4,
+    wait = 5,
+    open = 6,
+    close = 7,
+    readdir = 8,
+    args = 9,
+    mkdir = 10,
+    remove = 11,
+    chdir = 12,
+    getcwd = 13,
+    sync = 14,
+    sleep = 15,
+    uptime = 16,
+    pipe = 17,
+    handle_duplicate = 18,
+    handle_reduce = 19,
+    channel_create = 20,
+    channel_send = 21,
+    channel_recv = 22,
+    memory_create = 23,
+    memory_map = 24,
+    memory_unmap = 25,
+    event_create = 26,
+    event_signal = 27,
+    event_wait = 28,
+    futex_wait = 29,
+    futex_wake = 30,
+    process_list = 31,
+};
+
+pub const all_syscalls: u64 = std.math.maxInt(u64);
+
+/// A filter allowing just these syscalls (exit is always allowed).
+pub fn filterOf(calls: []const Syscall) u64 {
+    var f: u64 = 1; // exit
+    for (calls) |c| f |= @as(u64, 1) << @intFromEnum(c);
+    return f;
+}
+
+/// "pid uid name" for every running program, one per line.
+pub fn processList(buf: []u8) []const u8 {
+    const n = syscall(31, @intFromPtr(buf.ptr), buf.len, 0);
+    return if (n == failed) "" else buf[0..n];
 }
 
 /// What a program started with spawnFull gets as its extra handle. For the
