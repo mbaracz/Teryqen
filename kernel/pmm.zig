@@ -1,19 +1,18 @@
-// Physical memory: which 4 KiB pages (frames) of RAM are free.
-// One bit per frame in a bitmap, 1 = used. Simple, not fast, good enough for now.
+// Physical memory: which 4 KiB pages (frames) of RAM are free. The work is
+// done by the buddy allocator (buddy.zig); this file sets it up from Limine's
+// memory map and keeps the old simple API.
 
 const std = @import("std");
 const limine = @import("limine.zig");
 const cpu = @import("cpu.zig");
+const buddy = @import("buddy.zig");
 
 const log = std.log.scoped(.pmm);
 
 pub const page_size = 4096;
 
-var bitmap: []u8 = &.{};
-var frame_count: u64 = 0;
-var free_count: u64 = 0;
+var b: buddy.Buddy = undefined;
 var hhdm: u64 = 0;
-var next: u64 = 0; // where to start looking, everything below is used
 
 pub fn init() void {
     hhdm = limine.hhdmOffset() orelse @panic("no HHDM from Limine");
@@ -25,99 +24,73 @@ pub fn init() void {
         log.debug("{x:0>16}-{x:0>16} type {d}", .{ e.base, e.base + e.length, e.type });
         if (e.type == 0) top = @max(top, e.base + e.length);
     }
-    frame_count = top / page_size;
-    const bitmap_size = (frame_count + 7) / 8;
+    const frame_count = top / page_size;
+    const meta_size = std.mem.alignForward(u64, frame_count * buddy.Buddy.bytes_per_frame, page_size);
 
-    // put the bitmap at the start of the first usable entry that's big enough
+    // the buddy allocator's arrays go into the first usable entry big enough
     const home = for (map) |e| {
-        if (e.type == 0 and e.length >= bitmap_size) break e;
-    } else @panic("no room for the frame bitmap");
-    bitmap = @as([*]u8, @ptrFromInt(hhdm + home.base))[0..bitmap_size];
+        if (e.type == 0 and e.base != 0 and e.length >= meta_size) break e;
+    } else @panic("no room for the frame allocator's bookkeeping");
+    const meta: [*]u8 = @ptrFromInt(hhdm + home.base);
+    const next: [*]u32 = @ptrCast(@alignCast(meta));
+    const prev: [*]u32 = @ptrCast(@alignCast(meta + 4 * frame_count));
+    b = .init(meta[8 * frame_count ..][0..frame_count], next[0..frame_count], prev[0..frame_count]);
 
-    // everything used, then free the usable entries
-    @memset(bitmap, 0xff);
+    // give it every usable frame, except frame 0 (address 0 = null) and the
+    // frames holding its own arrays
+    const meta_first = home.base / page_size;
+    const meta_end = meta_first + meta_size / page_size;
     for (map) |e| {
         if (e.type != 0) continue;
-        var f = e.base / page_size;
-        while (f < (e.base + e.length) / page_size) : (f += 1) setFree(f);
+        var first = std.mem.alignForward(u64, e.base, page_size) / page_size;
+        const end = (e.base + e.length) / page_size;
+        if (first == 0) first = 1;
+        if (first < meta_end and end > meta_first) {
+            // the arrays are inside this entry: what's before and after them
+            if (first < meta_first) b.addFree(first, meta_first - first);
+            if (end > meta_end) b.addFree(meta_end, end - meta_end);
+        } else if (first < end) {
+            b.addFree(first, end - first);
+        }
     }
-    // the bitmap itself is not free, and frame 0 neither (address 0 = null)
-    var f = home.base / page_size;
-    while (f < (home.base + bitmap_size + page_size - 1) / page_size) : (f += 1) setUsed(f);
-    setUsed(0);
-
-    log.info("{d} MiB free", .{free_count * page_size / (1024 * 1024)});
-}
-
-fn setUsed(f: u64) void {
-    if (bitmap[f / 8] & bit(f) == 0) {
-        bitmap[f / 8] |= bit(f);
-        free_count -= 1;
-    }
-}
-
-fn setFree(f: u64) void {
-    if (bitmap[f / 8] & bit(f) != 0) {
-        bitmap[f / 8] &= ~bit(f);
-        free_count += 1;
-    }
-}
-
-fn bit(f: u64) u8 {
-    return @as(u8, 1) << @intCast(f % 8);
+    log.info("{d} MiB free", .{b.free_frames * page_size / (1024 * 1024)});
 }
 
 /// Physical address of a free frame, or null if we're out of memory.
 pub fn alloc() ?u64 {
     const irq = cpu.disableInterrupts(); // see heap.zig
     defer cpu.restoreInterrupts(irq);
-    var f = next;
-    while (f < frame_count) : (f += 1) {
-        if (bitmap[f / 8] & bit(f) == 0) {
-            setUsed(f);
-            next = f + 1;
-            return f * page_size;
-        }
-    }
-    return null;
-}
-
-/// `count` frames in a row (devices that read memory directly want that).
-/// Zeroed. Slow, it searches the whole bitmap.
-pub fn allocContiguous(count: u64) ?u64 {
-    const irq = cpu.disableInterrupts();
-    defer cpu.restoreInterrupts(irq);
-    var start = next;
-    var run: u64 = 0;
-    var f = next;
-    while (f < frame_count) : (f += 1) {
-        if (bitmap[f / 8] & bit(f) != 0) {
-            run = 0;
-            start = f + 1;
-            continue;
-        }
-        run += 1;
-        if (run == count) {
-            for (start..start + count) |used| setUsed(used);
-            @memset(@as([*]u8, @ptrFromInt(hhdm + start * page_size))[0 .. count * page_size], 0);
-            return start * page_size;
-        }
-    }
-    return null;
+    const f = b.alloc(0) orelse return null;
+    return f * page_size;
 }
 
 pub fn free(phys: u64) void {
+    freeContiguous(phys, 1);
+}
+
+/// `count` frames in a row (devices that read memory directly want that).
+/// Zeroed. Really takes a power of two; freeContiguous gives it all back.
+pub fn allocContiguous(count: u64) ?u64 {
     const irq = cpu.disableInterrupts();
     defer cpu.restoreInterrupts(irq);
-    const f = phys / page_size;
-    if (phys % page_size != 0 or f >= frame_count) @panic("pmm: freeing a bad address");
-    if (bitmap[f / 8] & bit(f) == 0) @panic("pmm: double free");
-    setFree(f);
-    if (f < next) next = f;
+    const order = buddy.orderFor(count);
+    const f = b.alloc(order) orelse return null;
+    @memset(@as([*]u8, @ptrFromInt(hhdm + f * page_size))[0 .. (@as(u64, 1) << order) * page_size], 0);
+    return f * page_size;
+}
+
+pub fn freeContiguous(phys: u64, count: u64) void {
+    const irq = cpu.disableInterrupts();
+    defer cpu.restoreInterrupts(irq);
+    if (phys % page_size != 0) @panic("pmm: freeing a bad address");
+    b.free(phys / page_size, buddy.orderFor(count)) catch |err| switch (err) {
+        error.DoubleFree => @panic("pmm: double free"),
+        else => @panic("pmm: freeing a bad address"),
+    };
 }
 
 pub fn freeCount() u64 {
-    return free_count;
+    return b.free_frames;
 }
 
 /// Pointer to physical memory through the direct map.

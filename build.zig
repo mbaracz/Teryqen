@@ -47,11 +47,14 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(kernel);
 
     // zig build test: tests that run on this computer, not in QEMU
-    const tests = b.addTest(.{ .root_module = b.createModule(.{
-        .root_source_file = b.path("programs/msg.zig"),
-        .target = b.graph.host,
-    }) });
-    b.step("test", "Run the tests").dependOn(&b.addRunArtifact(tests).step);
+    const test_step = b.step("test", "Run the tests");
+    for ([_][]const u8{ "programs/msg.zig", "kernel/buddy.zig" }) |file| {
+        const tests = b.addTest(.{ .root_module = b.createModule(.{
+            .root_source_file = b.path(file),
+            .target = b.graph.host,
+        }) });
+        test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
 
     // User programs. Same CPU features as the kernel: it doesn't save
     // SSE registers on a thread switch either.

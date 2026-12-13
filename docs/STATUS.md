@@ -13,7 +13,8 @@ Logging goes through std.log to serial (log.info, log.err...). A panic
 prints a backtrace (addresses, addr2line turns them into function names).
 
 Physical memory: the kernel reads Limine's memory map and hands out 4 KiB
-frames from a bitmap (kernel/pmm.zig). Physical memory is reached through
+frames with a buddy allocator (kernel/buddy.zig, tested with `zig build
+test`; kernel/pmm.zig sets it up). Physical memory is reached through
 Limine's direct map (HHDM).
 
 The kernel runs on its own page tables now (kernel/paging.zig): code is
@@ -172,6 +173,7 @@ through the kernel.
 - [ ] timeouts for waiting (event_wait, futex_wait, channel recv)
 - [x] a "call" helper: send + wait for the reply
 - [x] a message format (programs/msg.zig) + first tests (`zig build test`)
+- [x] buddy allocator for physical memory instead of the bitmap
 - [x] service manager: start services, find them by name
 - [x] services should run with less: their own user id, only the syscalls
   they need
@@ -180,7 +182,6 @@ through the kernel.
 ## Notes / things to read up on
 
 - higher half kernel, linker scripts
-- bitmap allocator is slow (linear search), fine while nothing allocates much
 - virtio disk: one request at a time per disk
 - heap: pages cut into small pieces are never given back, and big
   allocations never reuse virtual addresses. Fine for now.
