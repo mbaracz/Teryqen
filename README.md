@@ -32,8 +32,9 @@ that packs it.
 `zig build image` only makes the disk image, `zig-out/teryqen.img`.
 `zig build test` runs the tests that work without QEMU.
 
-Files in `/data` are saved to a second disk, `zig-out/data.img`, when you run
-`sync` in the shell, and are back after a reboot. Delete that file to start
+Files in `/data` are saved to a second, encrypted disk, `zig-out/data.img`:
+run `unlock` in the shell (the first time it sets the passphrase), then
+`sync` saves them. After a reboot, `unlock` brings them back. Delete that file to start
 over (it also goes away with `rm -rf zig-out`).
 
 To debug, run `zig build debug` (QEMU waits for gdb) and in another terminal

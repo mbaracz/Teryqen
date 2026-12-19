@@ -48,7 +48,7 @@ pub fn build(b: *std.Build) void {
 
     // zig build test: tests that run on this computer, not in QEMU
     const test_step = b.step("test", "Run the tests");
-    for ([_][]const u8{ "programs/msg.zig", "kernel/buddy.zig" }) |file| {
+    for ([_][]const u8{ "programs/msg.zig", "kernel/buddy.zig", "kernel/xts.zig" }) |file| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(file),
             .target = b.graph.host,

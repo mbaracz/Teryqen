@@ -18,6 +18,7 @@
 //  28 event_wait(h, mask) -> bits
 //  29 futex_wait(address, value)   30 futex_wake(address)
 //  31 process_list(ptr, len) -> bytes: "pid uid name" lines
+//  32 unlock(ptr, len) -> files loaded (| 1 << 63 if the disk was new)
 // futex_wait returns 0 when woken, `value_changed` (failed - 2) if the word
 // wasn't `value` anymore.
 // Paths can be relative to the current directory.
@@ -365,6 +366,11 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             var w: std.Io.Writer = .fixed(out);
             process.list(&w);
             return w.end;
+        },
+        32 => {
+            const passphrase = userSlice(a, b, false) orelse return failed;
+            const r = datadisk.unlock(passphrase) catch return failed;
+            return r.files | (@as(u64, @intFromBool(r.new)) << 63);
         },
         else => return failed,
     }

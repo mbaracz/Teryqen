@@ -28,11 +28,23 @@ fn run(line: []const u8) void {
     const command = words.next().?;
 
     if (std.mem.eql(u8, command, "help")) {
-        sys.print("built in: help, echo <text> [> file], cd <dir>, pwd, sync\nprograms: ps, ls, cat, wc, mkdir, rm, sleep, uptime, hello, ipcdemo, shmdemo, mutexdemo\na | b runs both, a's output goes to b; > file and < file work too\nfiles in /data are kept after sync\n");
+        sys.print("built in: help, echo <text> [> file], cd <dir>, pwd, unlock, sync\nprograms: ps, ls, cat, wc, mkdir, rm, sleep, uptime, hello, ipcdemo, shmdemo, mutexdemo\na | b runs both, a's output goes to b; > file and < file work too\nfiles in /data are kept (encrypted) after unlock + sync\n");
+        return;
+    }
+    if (std.mem.eql(u8, command, "unlock")) {
+        sys.print("passphrase: ");
+        var buf: [64]u8 = undefined;
+        const passphrase = readLineHidden(&buf);
+        if (sys.unlock(passphrase)) |r| {
+            if (r.new) {
+                sys.print("new data disk, it's locked with that passphrase now\n");
+            } else sys.printf("unlocked, {d} files in /data\n", .{r.files});
+        } else sys.print("can't unlock: wrong passphrase (or no disk, or already unlocked)\n");
+        @memset(&buf, 0);
         return;
     }
     if (std.mem.eql(u8, command, "sync")) {
-        if (sys.sync()) |n| sys.printf("saved {d} files from /data\n", .{n}) else sys.print("sync failed\n");
+        if (sys.sync()) |n| sys.printf("saved {d} files from /data\n", .{n}) else sys.print("sync failed (did you unlock?)\n");
         return;
     }
     if (std.mem.eql(u8, command, "cd")) {
@@ -150,6 +162,30 @@ fn echo(text: []const u8) void {
     defer sys.close(fd);
     _ = sys.write(fd, std.mem.trim(u8, text[0..arrow], " "));
     _ = sys.write(fd, "\n");
+}
+
+// Like readLine, but shows * instead of what's typed.
+fn readLineHidden(buf: []u8) []const u8 {
+    var len: usize = 0;
+    while (true) {
+        var c: [1]u8 = undefined;
+        if ((sys.read(sys.stdin, &c) orelse 0) == 0) continue;
+        switch (c[0]) {
+            '\n' => {
+                sys.print("\n");
+                return buf[0..len];
+            },
+            0x08 => if (len > 0) {
+                len -= 1;
+                sys.print(&c);
+            },
+            else => if (len < buf.len and c[0] >= ' ') {
+                buf[len] = c[0];
+                len += 1;
+                sys.print("*");
+            },
+        }
+    }
 }
 
 // Reads keys until Enter. The kernel doesn't echo, so do it here.

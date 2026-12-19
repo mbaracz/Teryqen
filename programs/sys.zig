@@ -117,6 +117,7 @@ pub const Syscall = enum(u6) {
     futex_wait = 29,
     futex_wake = 30,
     process_list = 31,
+    unlock = 32,
 };
 
 pub const all_syscalls: u64 = std.math.maxInt(u64);
@@ -126,6 +127,13 @@ pub fn filterOf(calls: []const Syscall) u64 {
     var f: u64 = 1; // exit
     for (calls) |c| f |= @as(u64, 1) << @intFromEnum(c);
     return f;
+}
+
+/// Opens the encrypted data disk; a disk that was never used gets this
+/// passphrase. Null = wrong passphrase (or no disk, or already open).
+pub fn unlock(passphrase: []const u8) ?struct { files: u64, new: bool } {
+    const r = result(syscall(32, @intFromPtr(passphrase.ptr), passphrase.len, 0)) orelse return null;
+    return .{ .files = r & ~(@as(u64, 1) << 63), .new = r >> 63 != 0 };
 }
 
 /// "pid uid name" for every running program, one per line.

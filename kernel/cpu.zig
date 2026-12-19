@@ -1,5 +1,7 @@
 // Small x86 instructions that several files need.
 
+const std = @import("std");
+
 pub fn outb(port: u16, value: u8) void {
     asm volatile ("outb %[value], %[port]"
         :
@@ -91,4 +93,45 @@ pub fn inl(port: u16) u32 {
         : [value] "={eax}" (-> u32),
         : [port] "N{dx}" (port),
     );
+}
+
+/// Random bytes from the CPU (RDRAND) if it has it. If not, falls back to
+/// the time stamp counter, which is NOT really random. Good enough for a
+/// salt; a proper random generator is still on the todo list.
+pub fn randomBytes(out: []u8) void {
+    const has_rdrand = blk: {
+        var ecx: u32 = undefined;
+        asm volatile ("cpuid"
+            : [ecx] "={ecx}" (ecx),
+            : [leaf] "{eax}" (@as(u32, 1)),
+              [sub] "{ecx}" (@as(u32, 0)),
+            : .{ .ebx = true, .edx = true });
+        break :blk ecx & (1 << 30) != 0;
+    };
+    var i: usize = 0;
+    while (i < out.len) : (i += 8) {
+        var v: u64 = 0;
+        if (has_rdrand) {
+            var tries: u32 = 0;
+            while (tries < 10) : (tries += 1) {
+                var ok: u8 = 0;
+                asm volatile ("rdrand %[v]; setc %[ok]"
+                    : [v] "=r" (v),
+                      [ok] "=r" (ok),
+                    :
+                    : .{ .cc = true });
+                if (ok != 0) break;
+            }
+        } else {
+            var low: u32 = undefined;
+            var high: u32 = undefined;
+            asm volatile ("rdtsc"
+                : [low] "={eax}" (low),
+                  [high] "={edx}" (high),
+            );
+            v = (@as(u64, high) << 32 | low) *% 0x9e37_79b9_7f4a_7c15;
+        }
+        const n = @min(8, out.len - i);
+        @memcpy(out[i..][0..n], std.mem.asBytes(&v)[0..n]);
+    }
 }

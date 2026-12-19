@@ -54,26 +54,27 @@ parent's filter; calling something outside it stops the program (exit code
 159). hellod may only use channel_recv, channel_send and close. `ps` lists
 programs with their uid.
 
-There's a shell (programs/shell.zig)! It runs /bin/<name> with the rest of
-the line as arguments and waits for it to finish; `help`, `echo` (also
-`echo text > file`), `cd`, `pwd` and `sync` are built in, and pipes work:
-`ls /bin | wc` (kernel/pipe.zig, 4 KiB buffer), and so do `> file` and
-`< file` for programs (the shell opens the file and passes it as the
-program's stdout/stdin). Ctrl+C stops the running programs (not the shell;
-at the prompt it drops the line), Ctrl+D ends input for a program reading
-the keyboard (cat, wc). Programs: ls, cat, wc,
-mkdir, rm, sleep, uptime, hello. Every program has a current directory
-(inherited from whoever started it), paths can be relative and use "..".
-Syscalls: exit, write, yield, read, spawn, wait, open, close, readdir, args,
-mkdir, remove, chdir, getcwd, sync, sleep, uptime, pipe, handle_duplicate,
-handle_reduce, channel_create, channel_send, channel_recv, memory_create,
-memory_map, memory_unmap, event_create, event_signal, event_wait,
-futex_wait, futex_wake, process_list. spawn takes a struct (handles,
-Ctrl+C, uid, filter). What a program has open are handles (like Fuchsia's): each
-has rights (read, write, duplicate, transfer) that the syscalls check, and
-rights can only be taken away, never added. Handle 0/1 (stdin and stdout)
-come from whoever started the program: keyboard and console, or a pipe;
-spawn can give one more handle as handle 2.
+There's a shell (programs/shell.zig)! It runs /bin/<name> with the rest of the
+line as arguments and waits for it to finish; `help`, `echo` (also `echo text >
+file`), `cd`, `pwd`, `unlock` and `sync` are built in. Pipes work (`ls /bin |
+wc`, kernel/pipe.zig, 4 KiB buffer), and so do `> file` and `< file` for
+programs (the shell opens the file and passes it as the program's stdout/stdin).
+Ctrl+C stops the running programs (not the shell; at the prompt it drops the
+line), Ctrl+D ends input for a program reading the keyboard (cat, wc). Programs:
+ps, ls, cat, wc, mkdir, rm, sleep, uptime, hello, and the demos ipcdemo,
+shmdemo, mutexdemo. Every program has a current directory (inherited from
+whoever started it), paths can be relative and use "..".
+
+Handles: what a program has open are handles (like Fuchsia's): each has rights
+(read, write, duplicate, transfer) that the syscalls check, and rights can only
+be taken away, never added. Handle 0/1 (stdin and stdout) come from whoever
+started the program: keyboard and console, or a pipe; spawn can give one more
+handle as handle 2. Syscalls: exit, write, yield, read, spawn, wait, open,
+close, readdir, args, mkdir, remove, chdir, getcwd, sync, unlock, sleep, uptime,
+pipe, handle_duplicate, handle_reduce, channel_create, channel_send,
+channel_recv, memory_create, memory_map, memory_unmap, event_create,
+event_signal, event_wait, futex_wait, futex_wake, process_list. spawn takes a
+struct (handles, Ctrl+C, uid, filter).
 
 Channels (kernel/channel.zig): pairs of endpoints, messages of up to 64 KiB
 with up to 16 handles that move from the sender to the receiver (transfer
@@ -96,9 +97,12 @@ Events (kernel/event.zig): 32 bits to signal and wait for. Futexes
 (kernel/futex.zig): sleep while a word in user memory has some value, keyed
 by its physical address so programs sharing memory share them too.
 programs/sys.zig has a Mutex built on them that works across programs in
-shared memory; `mutexdemo` has two programs count to 20000 under it. A thread waiting in read() or wait() sleeps on a wait
-queue (thread.WaitQueue) and gets no CPU until it's woken. sleep() puts the
-thread on a list the timer interrupt checks every tick.
+shared memory; `mutexdemo` has two programs count to 20000 under it.
+
+Waiting: a thread waiting for something (read, wait, a channel, an event, a
+futex, the disk) sleeps on a wait queue (thread.WaitQueue) and gets no CPU
+until it's woken. sleep() puts the thread on a list the timer interrupt
+checks every tick.
 
 User mode: programs are written in Zig (programs/), built as normal ELF
 files, packed into an initramfs (cpio archive, tools/mkinitramfs.zig) that
@@ -107,22 +111,28 @@ Limine loads next to the kernel.
 Filesystem (kernel/fs.zig): a tree of directories and files in memory. At
 boot it gets everything from the initramfs. Programs are loaded from it
 (kernel/process.zig, kernel/elf.zig), and they can open, read and write
-files and list directories. Nothing is saved, it's gone after a reboot. They run in ring 3 and call
-the kernel with `syscall`: exit, write, yield (programs/sys.zig). If a user program
-crashes, only it gets killed. Every program has its own page tables (the
-kernel half is shared), so they all use the same addresses without seeing
-each other.
+files and list directories. It lives in memory: only /data is saved (see
+"Saving files" below).
+
+Programs run in ring 3 and call the kernel with `syscall` (programs/sys.zig
+wraps them). If a program crashes, only it gets killed. Every program has
+its own page tables (the kernel half is shared), so they all use the same
+addresses without seeing each other.
 
 Disks: PCI is scanned for virtio disks (kernel/pci.zig), the driver uses the
-legacy virtio interface (I/O ports). Finished requests come as MSI-X
-interrupts (no I/O APIC needed), the waiting thread sleeps until then; only
-at boot, before there are threads, it polls. Disk 0
-is the boot image (read only, the kernel checks its MBR and GPT header at
-boot), disk 1 is zig-out/data.img for saving files.
+legacy virtio interface (I/O ports). Finished requests come as MSI-X interrupts
+(no I/O APIC needed), the waiting thread sleeps until then; only at boot, before
+there are threads, it polls. Disk 0 is the boot image (read only, the kernel
+checks its MBR and GPT header at boot), disk 1 is zig-out/data.img for saving
+files.
 
 Saving files: whatever is in /data gets written to the data disk by `sync`
-(shell command / syscall) and loaded back at boot (kernel/datadisk.zig, my
-own tiny format: a directory sector + files one after another).
+(shell command / syscall) and loaded back when the disk is unlocked
+(kernel/datadisk.zig, my own tiny format: a directory + files one after
+another). The disk is encrypted with AES-256-XTS (kernel/xts.zig, tested
+against Python's cryptography package): `unlock` asks for the passphrase,
+the key comes from it with PBKDF2-SHA256 and a random salt. A new disk gets
+the first passphrase it's unlocked with.
 
 `zig build debug` + `gdb -x tools/gdb/kernel.gdb` stops at kmain, can step
 through the kernel.
@@ -161,6 +171,10 @@ through the kernel.
 - [x] writing sectors
 - [x] save files somewhere: second disk, my own simple format (/data + sync)
 - [ ] subdirectories in /data, bigger files than... whatever fits in 16 MiB
+- [x] encrypt the data disk
+- [ ] a real random number generator (the salt comes from RDRAND, or the
+  time stamp counter if there's no RDRAND, which isn't random at all)
+- [ ] change the passphrase; lock again without rebooting
 - [x] waiting in read()/wait() without spinning (sleep until woken up)
 - [x] sleep(ms) syscall (+ sleep and uptime programs)
 - [x] pipes in the shell (a | b | c)
