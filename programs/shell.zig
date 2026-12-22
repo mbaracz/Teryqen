@@ -28,7 +28,7 @@ fn run(line: []const u8) void {
     const command = words.next().?;
 
     if (std.mem.eql(u8, command, "help")) {
-        sys.print("built in: help, echo <text> [> file], cd <dir>, pwd, unlock, sync\nprograms: ps, ls, cat, wc, mkdir, rm, sleep, uptime, hello, ipcdemo, shmdemo, mutexdemo\na | b runs both, a's output goes to b; > file and < file work too\nfiles in /data are kept (encrypted) after unlock + sync\n");
+        sys.print("built in: help, echo <text> [> file], cd <dir>, pwd, unlock, sync\nprograms: ps, ls, cat, wc, random, mkdir, rm, sleep, uptime, hello, ipcdemo, shmdemo, mutexdemo\na | b runs both, a's output goes to b; > file and < file work too\nfiles in /data are kept (encrypted) after unlock + sync\n");
         return;
     }
     if (std.mem.eql(u8, command, "unlock")) {

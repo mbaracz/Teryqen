@@ -95,19 +95,32 @@ pub fn inl(port: u16) u32 {
     );
 }
 
-/// Random bytes from the CPU (RDRAND) if it has it. If not, falls back to
-/// the time stamp counter, which is NOT really random. Good enough for a
-/// salt; a proper random generator is still on the todo list.
+/// CPUID leaf 1, ECX bit 30
+pub fn hasRdrand() bool {
+    var ecx: u32 = undefined;
+    asm volatile ("cpuid"
+        : [ecx] "={ecx}" (ecx),
+        : [leaf] "{eax}" (@as(u32, 1)),
+          [sub] "{ecx}" (@as(u32, 0)),
+        : .{ .ebx = true, .edx = true });
+    return ecx & (1 << 30) != 0;
+}
+
+pub fn timestamp() u64 {
+    var low: u32 = undefined;
+    var high: u32 = undefined;
+    asm volatile ("rdtsc"
+        : [low] "={eax}" (low),
+          [high] "={edx}" (high),
+    );
+    return @as(u64, high) << 32 | low;
+}
+
+/// Raw bytes from the CPU's RDRAND, or from the time stamp counter if it
+/// doesn't have one (NOT random). Only one of the inputs of random.zig's
+/// pool; use random.bytes for anything that needs to be unpredictable.
 pub fn randomBytes(out: []u8) void {
-    const has_rdrand = blk: {
-        var ecx: u32 = undefined;
-        asm volatile ("cpuid"
-            : [ecx] "={ecx}" (ecx),
-            : [leaf] "{eax}" (@as(u32, 1)),
-              [sub] "{ecx}" (@as(u32, 0)),
-            : .{ .ebx = true, .edx = true });
-        break :blk ecx & (1 << 30) != 0;
-    };
+    const has_rdrand = hasRdrand();
     var i: usize = 0;
     while (i < out.len) : (i += 8) {
         var v: u64 = 0;
@@ -123,13 +136,7 @@ pub fn randomBytes(out: []u8) void {
                 if (ok != 0) break;
             }
         } else {
-            var low: u32 = undefined;
-            var high: u32 = undefined;
-            asm volatile ("rdtsc"
-                : [low] "={eax}" (low),
-                  [high] "={edx}" (high),
-            );
-            v = (@as(u64, high) << 32 | low) *% 0x9e37_79b9_7f4a_7c15;
+            v = timestamp() *% 0x9e37_79b9_7f4a_7c15;
         }
         const n = @min(8, out.len - i);
         @memcpy(out[i..][0..n], std.mem.asBytes(&v)[0..n]);

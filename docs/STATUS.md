@@ -61,7 +61,7 @@ wc`, kernel/pipe.zig, 4 KiB buffer), and so do `> file` and `< file` for
 programs (the shell opens the file and passes it as the program's stdout/stdin).
 Ctrl+C stops the running programs (not the shell; at the prompt it drops the
 line), Ctrl+D ends input for a program reading the keyboard (cat, wc). Programs:
-ps, ls, cat, wc, mkdir, rm, sleep, uptime, hello, and the demos ipcdemo,
+ps, ls, cat, wc, random, mkdir, rm, sleep, uptime, hello, and the demos ipcdemo,
 shmdemo, mutexdemo. Every program has a current directory (inherited from
 whoever started it), paths can be relative and use "..".
 
@@ -73,8 +73,8 @@ handle as handle 2. Syscalls: exit, write, yield, read, spawn, wait, open,
 close, readdir, args, mkdir, remove, chdir, getcwd, sync, unlock, sleep, uptime,
 pipe, handle_duplicate, handle_reduce, channel_create, channel_send,
 channel_recv, memory_create, memory_map, memory_unmap, event_create,
-event_signal, event_wait, futex_wait, futex_wake, process_list. spawn takes a
-struct (handles, Ctrl+C, uid, filter).
+event_signal, event_wait, futex_wait, futex_wake, process_list, random. spawn
+takes a struct (handles, Ctrl+C, uid, filter).
 
 Channels (kernel/channel.zig): pairs of endpoints, messages of up to 64 KiB
 with up to 16 handles that move from the sender to the receiver (transfer
@@ -134,6 +134,12 @@ against Python's cryptography package): `unlock` asks for the passphrase,
 the key comes from it with PBKDF2-SHA256 and a random salt. A new disk gets
 the first passphrase it's unlocked with.
 
+Random numbers (kernel/random.zig): a SHA-256 pool fed with RDRAND (if the CPU
+has it and it doesn't look broken), CPU jitter at boot and the timing of key
+presses; a ChaCha20 generator seeded from it, with fast key erasure and a
+reseed every MiB (tested with a known answer). Programs get random bytes with
+the random syscall, `random [count]` prints some.
+
 `zig build debug` + `gdb -x tools/gdb/kernel.gdb` stops at kmain, can step
 through the kernel.
 
@@ -172,8 +178,7 @@ through the kernel.
 - [x] save files somewhere: second disk, my own simple format (/data + sync)
 - [ ] subdirectories in /data, bigger files than... whatever fits in 16 MiB
 - [x] encrypt the data disk
-- [ ] a real random number generator (the salt comes from RDRAND, or the
-  time stamp counter if there's no RDRAND, which isn't random at all)
+- [x] a real random number generator
 - [ ] change the passphrase; lock again without rebooting
 - [x] waiting in read()/wait() without spinning (sleep until woken up)
 - [x] sleep(ms) syscall (+ sleep and uptime programs)

@@ -12,6 +12,7 @@ const timer = @import("timer.zig");
 const ioapic = @import("ioapic.zig");
 const console = @import("console.zig");
 const process = @import("process.zig");
+const random = @import("random.zig");
 
 const log = std.log.scoped(.keyboard);
 
@@ -98,7 +99,11 @@ pub fn init() void {
 /// Called from the interrupt handler.
 pub fn onInterrupt() void {
     while (cpu.inb(STATUS) & 1 != 0) {
-        if (decode(cpu.inb(DATA))) |c| typed(c);
+        const byte = cpu.inb(DATA);
+        // when exactly a key comes is hard to guess: good for the random pool
+        const when = cpu.timestamp() ^ byte;
+        random.addEntropy(std.mem.asBytes(&when));
+        if (decode(byte)) |c| typed(c);
     }
     timer.eoi();
 }

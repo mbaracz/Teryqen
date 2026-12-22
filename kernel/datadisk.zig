@@ -18,7 +18,7 @@
 const std = @import("std");
 const fs = @import("fs.zig");
 const heap = @import("heap.zig");
-const cpu = @import("cpu.zig");
+const random = @import("random.zig");
 const virtio_blk = @import("virtio_blk.zig");
 const Xts = @import("xts.zig").Xts;
 
@@ -65,7 +65,7 @@ pub fn unlock(passphrase: []const u8) UnlockError!struct { files: usize, new: bo
     if (!std.mem.eql(u8, header[0..8], magic)) {
         // new (or old unencrypted) disk: set it up with this passphrase
         var salt: [16]u8 = undefined;
-        cpu.randomBytes(&salt);
+        random.bytes(&salt);
         deriveKey(passphrase, &salt, &key, &check);
         @memset(&header, 0);
         @memcpy(header[0..8], magic);

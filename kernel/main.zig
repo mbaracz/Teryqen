@@ -18,6 +18,7 @@ const process = @import("process.zig");
 const virtio_blk = @import("virtio_blk.zig");
 const datadisk = @import("datadisk.zig");
 const acpi = @import("acpi.zig");
+const random = @import("random.zig");
 const ioapic = @import("ioapic.zig");
 
 pub const std_options: std.Options = .{
@@ -69,6 +70,7 @@ export fn kmain() noreturn {
 
     paging.init();
     testHeap();
+    random.init();
     initramfs.init();
     fs.init();
     virtio_blk.init();

@@ -118,6 +118,7 @@ pub const Syscall = enum(u6) {
     futex_wake = 30,
     process_list = 31,
     unlock = 32,
+    random = 33,
 };
 
 pub const all_syscalls: u64 = std.math.maxInt(u64);
@@ -134,6 +135,16 @@ pub fn filterOf(calls: []const Syscall) u64 {
 pub fn unlock(passphrase: []const u8) ?struct { files: u64, new: bool } {
     const r = result(syscall(32, @intFromPtr(passphrase.ptr), passphrase.len, 0)) orelse return null;
     return .{ .files = r & ~(@as(u64, 1) << 63), .new = r >> 63 != 0 };
+}
+
+/// Random bytes from the kernel's generator.
+pub fn random(out: []u8) void {
+    var done: usize = 0;
+    while (done < out.len) {
+        const n = @min(4096, out.len - done);
+        _ = syscall(33, @intFromPtr(out[done..].ptr), n, 0);
+        done += n;
+    }
 }
 
 /// "pid uid name" for every running program, one per line.

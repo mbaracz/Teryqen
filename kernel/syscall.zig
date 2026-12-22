@@ -19,6 +19,7 @@
 //  29 futex_wait(address, value)   30 futex_wake(address)
 //  31 process_list(ptr, len) -> bytes: "pid uid name" lines
 //  32 unlock(ptr, len) -> files loaded (| 1 << 63 if the disk was new)
+//  33 random(ptr, len): fills the buffer with random bytes
 // futex_wait returns 0 when woken, `value_changed` (failed - 2) if the word
 // wasn't `value` anymore.
 // Paths can be relative to the current directory.
@@ -56,6 +57,7 @@ const channel = @import("channel.zig");
 const memory = @import("memory.zig");
 const event = @import("event.zig");
 const futex = @import("futex.zig");
+const random = @import("random.zig");
 const heap = @import("heap.zig");
 const paging = @import("paging.zig");
 
@@ -366,6 +368,11 @@ fn doSyscall(number: u64, a: u64, b: u64, c: u64) u64 {
             var w: std.Io.Writer = .fixed(out);
             process.list(&w);
             return w.end;
+        },
+        33 => {
+            const out = userSlice(a, b, true) orelse return failed;
+            random.bytes(out);
+            return out.len;
         },
         32 => {
             const passphrase = userSlice(a, b, false) orelse return failed;
