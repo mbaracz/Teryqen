@@ -1,0 +1,28 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+      - run: zig build test image
+
+      # Zig 0.16.0 can't fuzz on Windows. Where it can, it exits with 0 even
+      # when an input crashes, so look for the error in what it prints.
+      - name: zig build fuzz
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          zig build fuzz --fuzz=100K 2>&1 | tee fuzz.log
+          ! grep '^error:' fuzz.log

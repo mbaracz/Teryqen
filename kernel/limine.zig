@@ -1,6 +1,8 @@
 // Limine boot protocol stuff. Values are from Limine's PROTOCOL.md.
 // Limine looks for the requests between the start and end markers.
 
+const builtin = @import("builtin");
+
 const BaseRevision = extern struct {
     magic: [2]u64 = .{ 0xf9562b2d5c95a6c8, 0x6a7b384944536bdc },
     revision: u64 = 6,
@@ -107,15 +109,18 @@ const RsdpResponse = extern struct {
     address: u64, // in the direct map
 };
 
-export var requests_start linksection(".limine_requests_start") = [4]u64{ 0xf6b8f4b39de7d1ae, 0xfab91a6940fcb9cf, 0x785c6ed015d3e316, 0x181e920a7852b9d9 };
-export var base_revision linksection(".limine_requests") = BaseRevision{};
-export var framebuffer_request linksection(".limine_requests") = FramebufferRequest{};
-export var hhdm_request linksection(".limine_requests") = HhdmRequest{};
-export var memmap_request linksection(".limine_requests") = MemmapRequest{};
-export var executable_address_request linksection(".limine_requests") = ExecutableAddressRequest{};
-export var module_request linksection(".limine_requests") = ModuleRequest{};
-export var rsdp_request linksection(".limine_requests") = RsdpRequest{};
-export var requests_end linksection(".limine_requests_end") = [2]u64{ 0xadc0e0531bb10d03, 0x9572709f31764c62 };
+// macOS (where the tests run too) wants "segment,section"
+const section = if (builtin.object_format == .macho) "__DATA,limine" else ".limine_requests";
+
+export var requests_start linksection(section ++ "_start") = [4]u64{ 0xf6b8f4b39de7d1ae, 0xfab91a6940fcb9cf, 0x785c6ed015d3e316, 0x181e920a7852b9d9 };
+export var base_revision linksection(section) = BaseRevision{};
+export var framebuffer_request linksection(section) = FramebufferRequest{};
+export var hhdm_request linksection(section) = HhdmRequest{};
+export var memmap_request linksection(section) = MemmapRequest{};
+export var executable_address_request linksection(section) = ExecutableAddressRequest{};
+export var module_request linksection(section) = ModuleRequest{};
+export var rsdp_request linksection(section) = RsdpRequest{};
+export var requests_end linksection(section ++ "_end") = [2]u64{ 0xadc0e0531bb10d03, 0x9572709f31764c62 };
 
 /// Limine sets revision to 0 if it supports the revision we asked for.
 pub fn supported() bool {

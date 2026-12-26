@@ -6,6 +6,7 @@
 // ret. A new thread gets a fake stack that "returns" into threadStart.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const heap = @import("heap.zig");
 const cpu = @import("cpu.zig");
 const syscall = @import("syscall.zig");
@@ -251,7 +252,7 @@ fn freeDead() void {
     }
 }
 
-export fn switchStacks() callconv(.naked) void {
+fn switchStacks() callconv(.naked) void {
     asm volatile (
         \\pushq %%rbx
         \\pushq %%rbp
@@ -271,8 +272,13 @@ export fn switchStacks() callconv(.naked) void {
     );
 }
 
+// switchTo calls it by name. Not in the tests, they run on ARM too.
+comptime {
+    if (!builtin.is_test) @export(&switchStacks, .{ .name = "switchStacks" });
+}
+
 // New threads start here. rbp = 0 so the backtrace stops here.
-export fn threadStart() callconv(.naked) noreturn {
+fn threadStart() callconv(.naked) noreturn {
     asm volatile (
         \\sti
         \\xorl %%ebp, %%ebp
