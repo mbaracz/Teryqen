@@ -35,11 +35,50 @@ pub const Iterator = struct {
         if (std.mem.eql(u8, name, "TRAILER!!!")) return null;
         if (pos > archive.len or archive.len - pos < size) return null;
         const data = archive[pos..][0..size];
-        it.pos = std.mem.alignForward(usize, pos + size, 4);
+        it.pos = @min(std.mem.alignForward(usize, pos + size, 4), archive.len); // the last one may have no padding
         return .{ .name = name, .data = data };
     }
 };
 
 fn hex(digits: *const [8]u8) ?usize {
     return std.fmt.parseInt(u32, digits, 16) catch null;
+}
+
+// one file, "a", with "hi" in it, cut off before the padding
+const small_archive = "070701" ++ "00000000" ** 6 ++ "00000002" ++ "00000000" ** 4 ++ "00000002" ++ "00000000" ++ "a\x00" ++ "hi";
+
+test "an archive cut off after the last file just ends" {
+    archive = small_archive;
+    var it: Iterator = .{};
+    const entry = it.next().?;
+    try std.testing.expectEqualStrings("a", entry.name);
+    try std.testing.expectEqualStrings("hi", entry.data);
+    try std.testing.expectEqual(null, it.next());
+}
+
+test "fuzz: going through any archive works and ends" {
+    try std.testing.fuzz({}, fuzzArchive, .{});
+}
+
+fn fuzzArchive(_: void, smith: *std.testing.Smith) !void {
+    var buf: [1024]u8 = undefined;
+    var len: usize = 0;
+    // a few headers that look right, with random sizes and junk in between
+    while (!smith.eos() and buf.len - len >= 110 + 32) {
+        const digits = [_]std.testing.Smith.Weight{ .rangeAtMost(u8, '0', '9', 1), .rangeAtMost(u8, 'a', 'f', 1) };
+        const header = buf[len..][0..110];
+        smith.bytesWeighted(header, &digits);
+        header[0..6].* = "070701".*;
+        if (smith.value(bool)) header[54..60].* = "000000".*;
+        if (smith.value(bool)) header[94..101].* = "0000000".*;
+        len += 110;
+        len += smith.slice(buf[len..][0..32]);
+    }
+    archive = buf[0..len];
+    var it: Iterator = .{};
+    var last: usize = 0;
+    while (it.next()) |_| {
+        try std.testing.expect(it.pos > last);
+        last = it.pos;
+    }
 }

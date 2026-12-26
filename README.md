@@ -30,7 +30,8 @@ initramfs together with the files in `initramfs/`; `tools/` has the program
 that packs it.
 
 `zig build image` only makes the disk image, `zig-out/teryqen.img`.
-`zig build test` runs the tests that work without QEMU.
+`zig build test` runs the tests that work without QEMU, `zig build fuzz
+--fuzz=100K` feeds random input to the code that reads things from outside.
 
 Files in `/data` are saved to a second, encrypted disk, `zig-out/data.img`:
 run `unlock` in the shell (the first time it sets the passphrase), then

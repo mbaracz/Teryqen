@@ -109,7 +109,7 @@ pub const SpawnOptions = struct {
 pub const Mapping = struct { address: u64, object: *MemoryObject };
 
 /// Where memory_map puts things, far from the program and its stack.
-const map_area_start: u64 = 0x1000_0000_0000;
+const map_area_start: u64 = elf.max_address;
 const map_area_end: u64 = 0x2000_0000_0000;
 
 /// Maps the memory object's pages into the calling program. Writable only
@@ -370,4 +370,27 @@ pub fn exit(code: u64) noreturn {
     thread.setAddressSpace(0); // can't free the page tables we're running on
     paging.freeAddressSpace(space);
     thread.exit();
+}
+
+test "fuzz: resolved paths are absolute and have no . or .. left" {
+    try std.testing.fuzz({}, fuzzResolve, .{});
+}
+
+fn fuzzResolve(_: void, smith: *std.testing.Smith) !void {
+    const letters = [_]std.testing.Smith.Weight{ .rangeAtMost(u8, 0, 255, 1), .value(u8, '/', 200), .value(u8, '.', 200) };
+    var p: Process = .{};
+    var buf: [256]u8 = undefined;
+    for (0..2) |_| { // the second one starts in the directory the first one gave
+        var path_buf: [300]u8 = undefined;
+        const path = path_buf[0..smith.sliceWeightedBytes(&path_buf, &letters)];
+        const full = p.resolve(path, &buf) orelse return;
+        try std.testing.expect(full[0] == '/');
+        var parts = std.mem.splitScalar(u8, full[1..], '/');
+        if (full.len > 1) while (parts.next()) |part| {
+            try std.testing.expect(part.len > 0 and !std.mem.eql(u8, part, ".") and !std.mem.eql(u8, part, ".."));
+        };
+        if (full.len > p.cwd.len) return;
+        @memcpy(p.cwd[0..full.len], full);
+        p.cwd_len = full.len;
+    }
 }

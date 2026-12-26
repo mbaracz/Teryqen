@@ -202,3 +202,31 @@ test "bad strings and handle indexes are rejected" {
     _ = try r.string();
     try std.testing.expectError(error.BadMessage, r.handle());
 }
+
+test "fuzz: a message that reads fine is the same when written again" {
+    try std.testing.fuzz({}, fuzzReader, .{});
+}
+
+fn fuzzReader(_: void, smith: *std.testing.Smith) !void {
+    var buf: [256]u8 = undefined;
+    const message = buf[0..smith.slice(&buf)];
+    if (message.len >= header_size and smith.value(bool)) { // a good header, to get to the fields
+        message[0..3].* = .{ 'T', 'Q', 1 };
+        std.mem.writeInt(u32, message[4..8], @intCast(message.len - header_size), .little);
+    }
+    var handles: [17]u64 = undefined;
+    for (&handles, 0..) |*h, i| h.* = i; // so reading one gives its index
+    var r = Reader.init(message, handles[0..smith.valueRangeAtMost(u8, 0, handles.len)]) catch return;
+
+    var copy: [256]u8 = undefined;
+    var w = Writer.init(&copy, r.kind);
+    while (!smith.eos()) switch (smith.value(enum { u32, u64, boolean, string, handle })) {
+        .u32 => try w.u32_(r.u32_() catch return),
+        .u64 => try w.u64_(r.u64_() catch return),
+        .boolean => try w.boolean(r.boolean() catch return),
+        .string => try w.string(r.string() catch return),
+        .handle => try w.bytes(&.{@intCast(r.handle() catch return)}),
+    };
+    r.finish() catch return;
+    try std.testing.expectEqualSlices(u8, message, w.done().bytes);
+}

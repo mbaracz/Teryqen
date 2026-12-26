@@ -7,11 +7,12 @@
 // turns every path into a full one first.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const heap = @import("heap.zig");
 const initramfs = @import("initramfs.zig");
 
 const log = std.log.scoped(.fs);
-const gpa = heap.allocator;
+const gpa = if (builtin.is_test) std.testing.allocator else heap.allocator;
 
 pub const max_name = 32;
 
@@ -123,4 +124,54 @@ fn addChild(dir: *Node, name: []const u8, is_dir: bool) Error!*Node {
     @memcpy(node.name[0..name.len], name);
     try dir.children.append(gpa, node);
     return node;
+}
+
+test "fuzz: the tree stays right whatever gets created and removed" {
+    try std.testing.fuzz({}, fuzzTree, .{});
+}
+
+fn fuzzTree(_: void, smith: *std.testing.Smith) !void {
+    defer {
+        removeAll(&root);
+        root = .{ .is_dir = true };
+    }
+    while (!smith.eos()) {
+        // few letters, so paths often name something that's there
+        const letters = [_]std.testing.Smith.Weight{ .value(u8, '/', 4), .value(u8, 'a', 4), .value(u8, 'b', 4), .value(u8, '.', 1) };
+        var buf: [40]u8 = undefined;
+        const path = buf[0..smith.sliceWeightedBytes(&buf, &letters)];
+        switch (smith.value(enum { create, create_parents, mkdir, remove })) {
+            .create, .create_parents => |how| {
+                const file = create(path, how == .create_parents) catch continue;
+                try std.testing.expectEqual(file, try lookup(path));
+            },
+            .mkdir => {
+                const dir = mkdir(path) catch continue;
+                try std.testing.expectEqual(dir, try lookup(path));
+            },
+            .remove => {
+                remove(path) catch continue;
+                try std.testing.expectError(error.NotFound, lookup(path));
+            },
+        }
+        try checkTree(&root);
+    }
+}
+
+fn checkTree(dir: *Node) !void {
+    try std.testing.expect(dir.is_dir or dir.children.items.len == 0);
+    for (dir.children.items) |c| {
+        try std.testing.expect(std.mem.indexOfScalar(u8, c.getName(), '/') == null);
+        try std.testing.expectEqual(c, child(dir, c.getName())); // no second one with this name
+        try checkTree(c);
+    }
+}
+
+fn removeAll(dir: *Node) void {
+    for (dir.children.items) |c| {
+        removeAll(c);
+        c.data.deinit(gpa);
+        gpa.destroy(c);
+    }
+    dir.children.deinit(gpa);
 }

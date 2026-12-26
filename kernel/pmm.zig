@@ -16,8 +16,10 @@ var hhdm: u64 = 0;
 
 pub fn init() void {
     hhdm = limine.hhdmOffset() orelse @panic("no HHDM from Limine");
-    const map = limine.memoryMap() orelse @panic("no memory map from Limine");
+    setUp(limine.memoryMap() orelse @panic("no memory map from Limine"));
+}
 
+fn setUp(map: []const *const limine.MemmapEntry) void {
     // how many frames do we need to track: up to the end of the last usable entry
     var top: u64 = 0;
     for (map) |e| {
@@ -96,4 +98,44 @@ pub fn freeCount() u64 {
 /// Pointer to physical memory through the direct map.
 pub fn toVirt(comptime T: type, phys: u64) *T {
     return @ptrFromInt(hhdm + phys);
+}
+
+var test_memory: [64 * page_size]u8 align(page_size) = undefined;
+
+test "fuzz: every usable frame is given out once, and nothing else" {
+    try std.testing.fuzz({}, fuzzMap, .{});
+}
+
+fn fuzzMap(_: void, smith: *std.testing.Smith) !void {
+    const Frame = enum { unusable, usable, taken };
+    hhdm = @intFromPtr(&test_memory);
+    var frames: [64]Frame = @splat(.unusable);
+
+    // like Limine's: sorted, nothing overlaps, usable entries are whole pages
+    var entries: [16]limine.MemmapEntry = undefined;
+    var map: [16]*const limine.MemmapEntry = undefined;
+    var count: usize = 0;
+    var next: u64 = 0;
+    var room = false; // for the allocator's own arrays, one page here
+    while (count < map.len and !smith.eos()) : (count += 1) {
+        const first = next + smith.valueRangeAtMost(u8, 0, 3);
+        next = first + smith.valueRangeAtMost(u8, 1, 16);
+        if (next > frames.len) break;
+        entries[count] = .{ .base = first * page_size, .length = (next - first) * page_size, .type = smith.valueRangeAtMost(u8, 0, 2) };
+        map[count] = &entries[count];
+        if (entries[count].type != 0) continue;
+        @memset(frames[first..next], .usable);
+        if (first != 0) room = true;
+    }
+    if (!room) return;
+    setUp(map[0..count]);
+
+    const usable = std.mem.count(Frame, &frames, &.{.usable});
+    var given: usize = 0;
+    while (b.alloc(0)) |f| : (given += 1) {
+        try std.testing.expect(f != 0 and frames[f] == .usable);
+        try std.testing.expect(&test_memory[f * page_size] != @as(*u8, @ptrCast(b.next.ptr))); // where the arrays are
+        frames[f] = .taken;
+    }
+    try std.testing.expectEqual(usable - 1 - @intFromBool(frames[0] == .usable), given);
 }

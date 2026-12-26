@@ -178,3 +178,14 @@ fn take(n: usize) void {
     std.mem.copyForwards(u8, input[0 .. input_len - n], input[n..input_len]);
     input_len -= n;
 }
+
+test "fuzz: any bytes from the keyboard type something or nothing" {
+    try std.testing.fuzz({}, fuzzDecode, .{});
+}
+
+fn fuzzDecode(_: void, smith: *std.testing.Smith) !void {
+    while (!smith.eos()) {
+        const c = decode(smith.value(u8)) orelse continue;
+        try std.testing.expect(c != 0);
+    }
+}

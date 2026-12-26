@@ -88,3 +88,14 @@ fn parseMadt(madt: []const u8) void {
 fn map(phys: u64, len: u64) []const u8 {
     return @as([*]const u8, @ptrFromInt(paging.mapPhysical(phys, len, 0)))[0..len];
 }
+
+test "fuzz: any MADT can be read" {
+    try std.testing.fuzz({}, fuzzMadt, .{});
+}
+
+fn fuzzMadt(_: void, smith: *std.testing.Smith) !void {
+    var buf: [512]u8 = undefined;
+    io_apic = null;
+    parseMadt(buf[0..smith.slice(&buf)]);
+    for (overrides) |o| std.mem.doNotOptimizeAway(o);
+}

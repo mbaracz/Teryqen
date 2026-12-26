@@ -140,6 +140,12 @@ presses; a ChaCha20 generator seeded from it, with fast key erasure and a
 reseed every MiB (tested with a known answer). Programs get random bytes with
 the random syscall, `random [count]` prints some.
 
+Fuzzing: `zig build fuzz --fuzz=100K` gives random input to the code that
+reads messages, files, paths, keys and what the hardware and Limine say (the
+"fuzz" tests in programs/msg.zig and the files in kernel/fuzz.zig). An input
+that crashes is saved in .zig-cache/f/crash. Read the output, Zig 0.16.0 exits
+with 0 even then.
+
 `zig build debug` + `gdb -x tools/gdb/kernel.gdb` stops at kmain, can step
 through the kernel.
 
@@ -179,6 +185,7 @@ through the kernel.
 - [ ] subdirectories in /data, bigger files than... whatever fits in 16 MiB
 - [x] encrypt the data disk
 - [x] a real random number generator
+- [x] fuzzing for the parsers
 - [ ] change the passphrase; lock again without rebooting
 - [x] waiting in read()/wait() without spinning (sleep until woken up)
 - [x] sleep(ms) syscall (+ sleep and uptime programs)
@@ -205,8 +212,6 @@ through the kernel.
 - heap: pages cut into small pieces are never given back, and big
   allocations never reuse virtual addresses. Fine for now.
 - syscall entry uses a global for the kernel stack, fine with one CPU
-- ELF loader: two segments on the same page make it panic ("page already
-  mapped"), my programs don't do that but a bad file could
 - syscalls check user pointers by walking the page tables (mapped, USER,
   writable if the kernel writes there), so a bad pointer just fails the
   syscall. Fine while a program has one thread and can't unmap anything.

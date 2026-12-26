@@ -1,10 +1,12 @@
 // PCI: finding devices. The old way through I/O ports 0xcf8/0xcfc
 // ("configuration mechanism #1"), enough for QEMU.
 
+const std = @import("std");
+const builtin = @import("builtin");
 const cpu = @import("cpu.zig");
 const paging = @import("paging.zig");
-const outl = cpu.outl;
-const inl = cpu.inl;
+const outl = if (builtin.is_test) testOutl else cpu.outl;
+const inl = if (builtin.is_test) testInl else cpu.inl;
 
 pub const Device = struct {
     bus: u8,
@@ -55,12 +57,7 @@ pub const Device = struct {
     /// then writes the interrupt straight to the local APIC, no I/O APIC.
     pub fn enableMsix(d: Device, vector: u8) bool {
         const cap = d.capability(0x11) orelse return false;
-        const table = d.read32(cap + 4); // BAR number in the low 3 bits + offset
-        const bar_value = d.bar(@truncate(table & 7));
-        if (bar_value & 1 != 0) return false; // the table must be in memory, not I/O ports
-        var phys: u64 = bar_value & ~@as(u32, 0xf);
-        if ((bar_value >> 1) & 3 == 2) phys |= @as(u64, d.bar(@truncate((table & 7) + 1))) << 32; // 64-bit BAR
-        phys += table & ~@as(u32, 7);
+        const phys = d.msixTable(cap) orelse return false;
         const entry: [*]volatile u32 = @ptrFromInt(paging.mapPhysical(phys, 16, paging.NO_CACHE));
         entry[0] = 0xfee0_0000; // local APIC, destination id 0
         entry[1] = 0;
@@ -69,6 +66,17 @@ pub const Device = struct {
         // message control is the upper half of the first dword: bit 15 = enable
         d.write32(cap, d.read32(cap) | (1 << 31));
         return true;
+    }
+
+    /// Where the MSI-X table of the capability at `cap` is in memory.
+    fn msixTable(d: Device, cap: u8) ?u64 {
+        if (cap > 0x100 - 12) return null; // doesn't fit in config space
+        const table = d.read32(cap + 4); // BAR number in the low 3 bits + offset
+        const bar_value = d.bar(@truncate(table & 7));
+        if (bar_value & 1 != 0) return null; // the table must be in memory, not I/O ports
+        var phys: u64 = bar_value & ~@as(u32, 0xf);
+        if ((bar_value >> 1) & 3 == 2) phys |= @as(u64, d.bar(@truncate((table & 7) + 1))) << 32; // 64-bit BAR
+        return std.math.add(u64, phys, table & ~@as(u32, 7)) catch null;
     }
 
     /// Lets the device answer I/O port and memory accesses, and read/write
@@ -98,4 +106,30 @@ pub fn find(vendor: u16, device: u16, n: usize) ?Device {
         }
     }
     return null;
+}
+
+// For the tests: one device's config space instead of the I/O ports.
+var test_config: [64]u32 = undefined;
+var test_offset: u8 = 0;
+
+fn testOutl(port: u16, value: u32) void {
+    if (port == 0xcf8) test_offset = @truncate(value) else test_config[test_offset / 4] = value;
+}
+
+fn testInl(_: u16) u32 {
+    return test_config[test_offset / 4];
+}
+
+test "fuzz: any config space can be read" {
+    try std.testing.fuzz({}, fuzzConfig, .{});
+}
+
+fn fuzzConfig(_: void, smith: *std.testing.Smith) !void {
+    smith.bytes(std.mem.asBytes(&test_config));
+    if (smith.value(bool)) test_config[1] |= 1 << 20; // it has a capability list
+    const d: Device = .{ .bus = 0, .slot = 0, .func = 0 };
+    const id = if (smith.value(bool)) 0x11 else smith.value(u8);
+    const cap = d.capability(id) orelse return;
+    try std.testing.expectEqual(id, @as(u8, @truncate(test_config[cap / 4])));
+    std.mem.doNotOptimizeAway(d.msixTable(cap));
 }

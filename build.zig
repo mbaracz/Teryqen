@@ -48,12 +48,27 @@ pub fn build(b: *std.Build) void {
 
     // zig build test: tests that run on this computer, not in QEMU
     const test_step = b.step("test", "Run the tests");
-    for ([_][]const u8{ "programs/msg.zig", "kernel/buddy.zig", "kernel/xts.zig", "kernel/random.zig" }) |file| {
+    for ([_][]const u8{ "programs/msg.zig", "kernel/buddy.zig", "kernel/xts.zig", "kernel/random.zig", "kernel/fuzz.zig" }) |file| {
         const tests = b.addTest(.{ .root_module = b.createModule(.{
             .root_source_file = b.path(file),
             .target = b.graph.host,
         }) });
         test_step.dependOn(&b.addRunArtifact(tests).step);
+    }
+
+    // zig build fuzz --fuzz=100K: only the "fuzz" tests, with 100 000 random
+    // inputs each (just --fuzz goes on until Ctrl+C).
+    const fuzz_step = b.step("fuzz", "Feed random input to the parsers, needs --fuzz");
+    for ([_][]const u8{ "programs/msg.zig", "kernel/fuzz.zig" }) |file| {
+        const tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(file),
+                .target = b.graph.host,
+                .optimize = .ReleaseSafe, // Zig 0.16.0 can't build --fuzz in Debug
+            }),
+            .filters = &.{"fuzz"},
+        });
+        fuzz_step.dependOn(&b.addRunArtifact(tests).step);
     }
 
     // User programs. Same CPU features as the kernel: it doesn't save

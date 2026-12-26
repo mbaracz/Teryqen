@@ -98,6 +98,7 @@ fn load(d: *virtio_blk.Disk) !usize {
     var loaded: usize = 0;
     for (0..@min(count, max_files)) |i| {
         const e = std.mem.bytesToValue(Entry, dir[i * 64 ..][0..64]);
+        if (!fits(e, d.capacity)) continue; // damaged, the size could be anything
         const name = std.mem.sliceTo(&e.name, 0);
         var path_buf: [64]u8 = undefined;
         const path = std.fmt.bufPrint(&path_buf, "/data/{s}", .{name}) catch continue;
@@ -111,6 +112,11 @@ fn load(d: *virtio_blk.Disk) !usize {
     }
     log.info("{d} files loaded into /data", .{loaded});
     return loaded;
+}
+
+/// Is the file inside a disk with this many sectors?
+fn fits(e: Entry, capacity: u64) bool {
+    return e.start <= capacity and e.size <= (capacity - e.start) *| 512;
 }
 
 /// Writes every file in /data to the disk. Returns how many.
@@ -187,4 +193,17 @@ fn writeSectors(d: *virtio_blk.Disk, first: u64, buf: []const u8) !void {
     @memcpy(copy[0..buf.len], buf);
     for (0..buf.len / 512) |i| xts.?.encrypt(first + i, copy[i * 512 ..][0..512]);
     try d.write(first, copy[0..buf.len]);
+}
+
+test "fuzz: files that fit are inside the disk" {
+    try std.testing.fuzz({}, fuzzFits, .{});
+}
+
+fn fuzzFits(_: void, smith: *std.testing.Smith) !void {
+    var e: Entry = undefined;
+    smith.bytes(std.mem.asBytes(&e));
+    if (smith.value(bool)) e.start = smith.value(u16);
+    if (smith.value(bool)) e.size = smith.value(u16);
+    const capacity = if (smith.value(bool)) smith.value(u16) else smith.value(u55); // in bytes that's a u64
+    if (fits(e, capacity)) try std.testing.expect(e.start + (@as(u128, e.size) + 511) / 512 <= capacity);
 }
