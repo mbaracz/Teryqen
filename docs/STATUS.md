@@ -142,8 +142,8 @@ the random syscall, `random [count]` prints some.
 
 Fuzzing: `zig build fuzz --fuzz=100K` gives random input to the code that
 reads messages, files, paths, keys and what the hardware and Limine say (the
-"fuzz" tests in programs/msg.zig and the files in kernel/fuzz.zig). An input
-that crashes is saved in .zig-cache/f/crash. Read the output, Zig 0.16.0 exits
+"fuzz" tests in the files that fuzz.zig lists). An input that crashes is saved
+in .zig-cache/f/crash. Read the output, Zig 0.16.0 exits
 with 0 even then.
 
 `zig build debug` + `gdb -x tools/gdb/kernel.gdb` stops at kmain, can step

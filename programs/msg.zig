@@ -210,13 +210,15 @@ test "fuzz: a message that reads fine is the same when written again" {
 fn fuzzReader(_: void, smith: *std.testing.Smith) !void {
     var buf: [256]u8 = undefined;
     const message = buf[0..smith.slice(&buf)];
-    if (message.len >= header_size and smith.value(bool)) { // a good header, to get to the fields
+    if (message.len >= header_size and smith.boolWeighted(1, 15)) { // a good header, to get to the fields
         message[0..3].* = .{ 'T', 'Q', 1 };
         std.mem.writeInt(u32, message[4..8], @intCast(message.len - header_size), .little);
     }
     var handles: [17]u64 = undefined;
     for (&handles, 0..) |*h, i| h.* = i; // so reading one gives its index
-    var r = Reader.init(message, handles[0..smith.valueRangeAtMost(u8, 0, handles.len)]) catch return;
+    // often none: every one has to be read, so with more a message rarely ends well
+    const count = if (smith.value(bool)) 0 else smith.valueRangeAtMost(u8, 0, handles.len);
+    var r = Reader.init(message, handles[0..count]) catch return;
 
     var copy: [256]u8 = undefined;
     var w = Writer.init(&copy, r.kind);
